@@ -1,5 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import BlurFade from './lib/ui/BlurFade.svelte';
+  import BentoGrid from './lib/ui/BentoGrid.svelte';
+  import ContextTabs from './lib/ui/ContextTabs.svelte';
+  import CategoryDonut from './lib/ui/CategoryDonut.svelte';
   import Icon from './lib/Icon.svelte';
   import CardStatement from './lib/CardStatement.svelte';
   import FuelForecast from './lib/FuelForecast.svelte';
@@ -117,13 +121,15 @@
     { id: 'financings', name: 'Financiamentos', icon: 'bank' },
     { id: 'reports', name: 'Relatórios', icon: 'chart' },
   ];
+  const mobileNav = [
+    { id: 'overview', name: 'Início', icon: 'home' },
+    { id: 'transactions', name: 'Extrato', icon: 'arrows' },
+    { id: 'household', name: 'Casa', icon: 'bank' },
+    { id: 'cards', name: 'Cartões', icon: 'credit' },
+    { id: 'reports', name: 'Relatórios', icon: 'chart' },
+  ];
   const palette = [
-    '#47d7a0',
-    '#5e95eb',
-    '#b69af5',
-    '#e9b76a',
-    '#e9838c',
-    '#78cbd0',
+    '#1764e8', '#168650', '#d4515a', '#b26a13', '#744fce', '#657a9b',
   ];
   const title = $derived(
     page === 'settings'
@@ -144,6 +150,7 @@
         (accountFilter === 'all' || String(t.account_id) === accountFilter),
     ),
   );
+  const categoryTotal = $derived(dashboard?.categories.reduce((sum, category) => sum + category.amount_cents, 0) ?? 0);
   const maxChart = $derived(
     Math.max(
       1,
@@ -684,8 +691,7 @@
       {#if registering && !demo}
         <h1>{unlocked ? 'Cadastrar morador' : 'Autorizar cadastro'}</h1>
       {:else}
-      <div class="eyebrow">BEM-VINDO AO SEU ESPAÇO</div>
-      <h1>Mais clareza.<br />Mais tranquilidade.</h1>
+      <h1>Entre na sua conta</h1>
       <p>Suas finanças pessoais e da casa,<br />organizadas em um só lugar.</p>
       {/if}
       {#if error}<div class="alert error" role="alert">
@@ -753,14 +759,13 @@
       <div class="orbit one"></div>
       <div class="orbit two"></div>
       <div class="art-symbol"><Icon name="leaf" size={100} /></div>
-      <p>
-        Um passo de cada vez.<br /><strong>Uma vida mais equilibrada.</strong>
-      </p>
+
     </div>
   </main>
 {:else}
-  <div class="app-shell">
-    <aside class:mobile-open={menu}>
+  <div class="app-shell" class:cards-theme={page === 'cards'} onkeydown={(event) => { if (event.key === 'Escape') menu = false; }} role="presentation">
+    {#if menu}<button class="menu-backdrop" aria-label="Fechar menu" onclick={() => menu = false}></button>{/if}
+    <aside id="app-sidebar" class:mobile-open={menu}>
       <a
         class="brand"
         href="#overview"
@@ -774,12 +779,6 @@
           ></span
         ></a
       >
-      <div class="workspace">
-        <span class="workspace-icon"><Icon name="home" size={18} /></span>
-        <div>Meu espaço<small>Finanças pessoais e familiares</small></div>
-        <span class="online-dot"></span>
-      </div>
-      <span class="nav-label">PRINCIPAL</span>
       <nav>
         {#each nav as n}<button
             class:active={page === n.id}
@@ -790,10 +789,6 @@
           >{/each}
       </nav>
       <div class="sidebar-bottom">
-        <div class="privacy-note">
-          <Icon name="shield" size={19} /><strong>Seu espaço é privado</strong>
-          <p>Você escolhe o que compartilhar com a casa.</p>
-        </div>
         <button
           class:active={page === 'settings'}
           class="settings-link"
@@ -822,7 +817,8 @@
         <div class="breadcrumb">
           <button
             class="icon-button mobile-toggle"
-            aria-label="Abrir menu"
+            aria-label={menu ? "Fechar menu" : "Abrir menu"}
+            aria-expanded={menu} aria-controls="app-sidebar"
             onclick={() => (menu = !menu)}><Icon name="menu" /></button
           ><span>Meu espaço</span><Icon name="chevron" size={13} /><strong
             >{title}</strong
@@ -854,40 +850,17 @@
               <label>Mês da fatura<input type="month" bind:value={statementMonth} /></label>
             </div>
           </header>
-        {:else}<div class="page-heading">
-          <div>
-            <div class="eyebrow">
-              {page === 'overview'
-                ? 'CADA PASSO CONTA'
-                : page === 'household'
-                  ? 'JUNTOS, COM TRANSPARÊNCIA'
-                  : 'SEU DINHEIRO ORGANIZADO'}
+        {:else}
+          <div class="page-heading">
+            <div>
+              {#key page}<BlurFade>
+                <h1>{page === 'overview' ? 'Visão geral' : title}</h1>
+                {#if page === 'overview'}<p>Olá, {user.name.split(' ')[0]}. Acompanhe suas finanças do mês.</p>{/if}
+              </BlurFade>{/key}
             </div>
-            <h1>
-              {page === 'overview'
-                ? `Olá, ${user.name.split(' ')[0]} 👋`
-                : title}
-            </h1>
-            <p>
-              {page === 'overview'
-                ? 'Vamos cuidar do que importa. Aqui está seu resumo financeiro.'
-                : page === 'transactions'
-                  ? 'Tudo o que entra e sai, sem perder nenhum detalhe.'
-                  : page === 'cards'
-                    ? 'Consulte as faturas e escolha a conta para pagamento.'
-                    : page === 'accounts'
-                    ? 'Cada conta no seu lugar. Seu saldo sempre à vista.'
-                    : page === 'recurring'
-                      ? 'Organize os compromissos que fazem parte da sua rotina.'
-                      : page === 'household'
-                        ? 'Acompanhe somente os lançamentos compartilhados com a família.'
-                        : page === 'reports'
-                          ? 'Entenda seus hábitos e acompanhe sua evolução.'
-                          : page === 'fuel' ? 'Estime o custo dos seus trajetos no mês.' : page === 'financings' ? 'Acompanhe o valor pago e o saldo de cada contrato.' : 'Um espaço que funciona do seu jeito.'}
-            </p>
-          </div>
           {#if page !== 'settings' && page !== 'cards' && page !== 'fuel' && page !== 'financings'}<button
-              class="primary"
+              class="primary page-create"
+              aria-label={page === 'accounts' ? 'Nova conta' : page === 'recurring' ? 'Nova despesa fixa' : 'Novo lançamento'}
               onclick={() =>
                 openModal(
                   page === 'accounts'
@@ -917,25 +890,15 @@
               onclick={load}>Tentar novamente</button
             >
           </div>{/if}
-        {#if page !== 'settings' && page !== 'accounts' && page !== 'cards' && page !== 'financings'}<div class="toolbar">
-            {#if page === 'fuel'}<span>Mês da previsão</span>{:else if page !== 'recurring'}<div class="segmented">
-                <button
-                  class:chosen={context === 'personal'}
-                  onclick={() => {
-                    context = 'personal';
-                    if (page === 'household') page = 'overview';
-                    offset = 0;
-                    void load();
-                  }}><Icon name="wallet" size={16} />Minhas finanças</button
-                ><button
-                  class:chosen={context === 'household'}
-                  onclick={() => {
-                    context = 'household';
-                    offset = 0;
-                    void load();
-                  }}><Icon name="home" size={16} />Nossa casa</button
-                >
-              </div>{:else}<span class="muted">Minhas despesas fixas</span>{/if}
+        {#if page !== 'settings' && page !== 'accounts' && !selectedCard && page !== 'financings'}<div class="toolbar">
+            {#if page === 'fuel'}<span>Mês da previsão</span>{:else if page !== 'recurring' && page !== 'cards'}
+              <ContextTabs value={context} onChange={(next) => {
+                context = next;
+                if (next === 'personal' && page === 'household') page = 'overview';
+                offset = 0;
+                void load();
+              }} />
+            {/if}
             <div class="period">
               <button
                 class="icon-button prev"
@@ -968,27 +931,6 @@
             Carregando suas finanças…
           </div>{/if}
         {#if dashboard && (page === 'overview' || page === 'reports' || page === 'household')}
-          {#if page === 'overview' && context === 'personal' && dashboard.month === month}
-            <section class="panel overview-invoices">
-              <div class="panel-heading"><h2>Faturas de {monthLabel(month)}</h2>
-                <label>Cartão<select bind:value={overviewCard}>
-                  <option value={0}>Todos os cartões</option>
-                  {#each cards as c}<option value={c.id}>{c.name} · {cardDetails(c)}</option>{/each}
-                </select></label>
-              </div>
-              <dl>
-                <div><dt>Total das compras</dt><dd>{money(invoiceTotals.purchases)}</dd></div>
-                <div><dt>Compartilhado com a casa</dt><dd>{money(invoiceTotals.shared)}</dd></div>
-                <div><dt>Saldo a pagar</dt><dd>{money(invoiceTotals.due)}</dd></div>
-              </dl>
-            </section>
-          {/if}
-          {#if context === 'household'}<div class="context-note">
-              <Icon name="shield" size={17} /><span
-                >Somente lançamentos com visibilidade “Nossa casa”. Saldos
-                pessoais permanecem privados.</span
-              >
-            </div>{/if}
           {#if context === 'household' && sharingSummary}
             <section class="panel household-income-panel">
               <div class="panel-heading">
@@ -1199,7 +1141,7 @@
               </form>
             </section>
           {/if}
-          <section class="stats">
+          <BentoGrid class="stats">
             <article class="stat balance">
               <div class="stat-label">
                 <span
@@ -1215,6 +1157,11 @@
                     : dashboard.balance_cents,
                 )}</strong
               >
+              {#if context === 'personal' && dashboard.available_cents !== null}
+                <div class="balance-projection">
+                  <span>Disponível planejado</span><b>{money(dashboard.available_cents)}</b>
+                </div>
+              {/if}
               <div class="stat-foot">
                 <span class="green-dot"></span>{context === 'household'
                   ? 'Total de contas compartilhadas'
@@ -1314,19 +1261,19 @@
                   : 'Receitas − despesas realizadas'}
               </div>
             </article>
-          </section>
+          </BentoGrid>
           <div class="charts-grid">
             <section class="panel evolution">
               <div class="panel-heading">
                 <div>
-                  <h2>Seu dinheiro ao longo do tempo</h2>
+                  <h2>Receitas e despesas</h2>
                   <p>Receitas e despesas realizadas · competência</p>
                 </div>
                 <span class="subtle-pill">Últimos 6 meses</span>
               </div>
               <div class="chart-legend">
                 <span><i class="green"></i>Receitas</span><span
-                  ><i class="blue"></i>Despesas</span
+                  ><i class="expense-key"></i>Despesas</span
                 >
               </div>
               <div class="bar-chart">
@@ -1384,22 +1331,17 @@
             <section class="panel category-panel">
               <div class="panel-heading">
                 <div>
-                  <h2>Para onde foi seu dinheiro?</h2>
+                  <h2>Despesas por categoria</h2>
                   <p>Despesas pagas por categoria</p>
                 </div>
                 <span class="icon-muted"><Icon name="chart" size={19} /></span>
               </div>
-              {#if dashboard.categories.length}<div class="category-total">
-                  <span>Total no mês</span><strong
-                    >{money(dashboard.totals.expense_cents)}</strong
-                  >
-                </div>
-                <div class="category-stack" aria-hidden="true">
-                  {#each dashboard.categories as c, i}<span
-                      style:width={`${(c.amount_cents / Math.max(1, dashboard.totals.expense_cents)) * 100}%`}
-                      style:background={palette[i % palette.length]}
-                    ></span>{/each}
-                </div>
+              {#if dashboard.categories.length}
+                <CategoryDonut
+                  values={dashboard.categories.map((category) => category.amount_cents)}
+                  colors={palette}
+                  formattedTotal={money(categoryTotal)}
+                />
                 <div class="category-list">
                   {#each dashboard.categories as c, i}<div>
                       <span
@@ -1410,7 +1352,7 @@
                           ? '••'
                           : Math.round(
                               (c.amount_cents /
-                                Math.max(1, dashboard.totals.expense_cents)) *
+                                Math.max(1, categoryTotal)) *
                                 100,
                             ) + '%'}</small
                       >
@@ -1422,6 +1364,27 @@
                 </div>{/if}
             </section>
           </div>
+          {#if page === 'overview' && context === 'personal' && dashboard.month === month && cards.length}
+            <section class="panel overview-invoices">
+              <div class="panel-heading"><h2>Faturas de {monthLabel(month)}</h2>
+                <label>Cartão<select bind:value={overviewCard}>
+                  <option value={0}>Todos os cartões</option>
+                  {#each cards as c}<option value={c.id}>{c.name} · {cardDetails(c)}</option>{/each}
+                </select></label>
+              </div>
+              <dl>
+                <div><dt>Total das compras</dt><dd>{money(invoiceTotals.purchases)}</dd></div>
+                <div><dt>Compartilhado com a casa</dt><dd>{money(invoiceTotals.shared)}</dd></div>
+                <div><dt>Saldo a pagar</dt><dd>{money(invoiceTotals.due)}</dd></div>
+              </dl>
+            </section>
+          {/if}
+          {#if context === 'household'}<div class="context-note">
+              <Icon name="shield" size={17} /><span
+                >Somente lançamentos com visibilidade “Nossa casa”. Saldos
+                pessoais permanecem privados.</span
+              >
+            </div>{/if}
           {#if page === 'reports'}<div class="report-cards">
               <section class="panel">
                 <h2>Fluxo líquido de caixa</h2>
@@ -1531,7 +1494,7 @@
             <section class="panel upcoming">
               <div class="panel-heading">
                 <div>
-                  <h2>No seu radar</h2>
+                  <h2>Despesas pendentes</h2>
                   <p>Compromissos até o fim do mês</p>
                 </div>
                 <span class="icon-muted"
@@ -1743,24 +1706,40 @@
             <CardStatement card={selectedCard.id} month={statementMonth} {accounts} csrf={user.csrf} {api} {money} onChanged={load} />
           {/key}{/if}
         {/if}
-        {#if page === 'cards' && !selectedCard}<section class="panel card-registration">
-            <div class="panel-heading"><div><h2>Cartões</h2><p>Selecione um cartão para abrir a fatura.</p></div><Icon name="wallet" /></div>
+        {#if page === 'cards' && !selectedCard}
+          {#if cards.length}
+            <BentoGrid class="card-directory">
+              {#each cards as card (card.id)}
+                {@const totals = dashboard?.month === month && dashboard.context === 'personal'
+                  ? dashboard.card_totals.find((total) => total.card_id === card.id)
+                  : undefined}
+                <button class="panel card-tile" onclick={() => { statementMonth = month; selectedCard = card; }}>
+                  <span class="card-tile-heading">
+                    <span class="card-tile-icon"><Icon name="credit" size={23} /></span>
+                    <span><strong>{card.name}</strong><small>{cardDetails(card)}</small></span>
+                    <Icon name="chevron" size={17} />
+                  </span>
+                  {#if dashboard?.month === month && dashboard.context === 'personal'}
+                    <span class="card-tile-amounts">
+                      <span><small>Total das compras</small><strong>{money(totals?.purchase_cents ?? 0)}</strong></span>
+                      <span><small>Saldo a pagar</small><strong>{money(totals?.due_cents ?? 0)}</strong></span>
+                    </span>
+                  {/if}
+                  <span class="card-tile-action">Ver fatura</span>
+                </button>
+              {/each}
+            </BentoGrid>
+          {/if}
+          <section class="panel card-registration">
+            <div class="panel-heading"><h2>Cadastrar cartão</h2><Icon name="credit" /></div>
             <form onsubmit={(e) => { e.preventDefault(); void createCard(); }} class="inline-card-form">
               <label>Instituição<select bind:value={cardInstitution}><option value="picpay">PicPay</option><option value="nubank">Nubank</option><option value="mercado_pago">Mercado Pago</option></select></label>
               <label>Nome do cartão<input bind:value={cardName} placeholder="Ex.: PicPay principal" required /></label>
               <label>Final do cartão<input bind:value={cardLast4} inputmode="numeric" maxlength="4" placeholder="0000" /></label>
               <button class="primary" disabled={busy}><Icon name="plus" size={16} />Cadastrar</button>
             </form>
-            {#if cards.length}<div class="card-list">
-              {#each cards as card}
-                <button class="secondary card-list-row" onclick={() => { statementMonth = dateToday.slice(0, 7); selectedCard = card; }}>
-                  <Icon name="wallet" size={20} />
-                  <span class="card-label"><strong>{card.name}</strong><small>{cardDetails(card)}</small></span>
-                  <Icon name="chevron" size={16} />
-                </button>
-              {/each}
-            </div>{/if}
-          </section>{/if}
+          </section>
+        {/if}
         {#if page === 'accounts'}<div class="account-grid">
             {#each accounts as a, i}<article class="panel account-card">
                 <div class="account-top">
@@ -2047,14 +2026,15 @@
               </section>
             </div>
           </div>{/if}
-        <footer>
-          <span
-            ><span class="green-dot"></span>Um pouco mais de clareza, todos os
-            dias.</span
-          ><span>Meu Financeiro <span class="footer-dot">·</span> v0.1</span>
-        </footer>
       </main>
     </div>
+    <nav class="mobile-nav" aria-label="Atalhos de navegação">
+      {#each mobileNav as item}
+        <button aria-current={page === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}>
+          <Icon name={item.icon} size={21} /><span>{item.name}</span>
+        </button>
+      {/each}
+    </nav>
   </div>
 {/if}
 
