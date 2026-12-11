@@ -1462,6 +1462,12 @@ dialog::backdrop {
   margin-top: 7px;
   padding: 14px;
 }
+.login-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 12px;
+}
 .login-secondary-link {
   display: flex;
   align-items: center;
@@ -1475,9 +1481,7 @@ dialog::backdrop {
   font-size: 14px;
   font-weight: 600;
 }
-.login form + .login-secondary-link {
-  margin-top: 12px;
-}
+.login-links .login-secondary-link { margin-inline: 0; }
 .login-secondary-link:hover {
   text-decoration: underline;
   text-underline-offset: 4px;

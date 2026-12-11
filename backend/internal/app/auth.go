@@ -33,13 +33,14 @@ type attempt struct {
 	until time.Time
 }
 type App struct {
-	DB         *sql.DB
-	Origin     string
-	Secure     bool
-	Demo       bool
-	mu         sync.Mutex
-	attempts   map[string]attempt
-	loginSlots chan struct{}
+	DB            *sql.DB
+	Origin        string
+	Secure        bool
+	Demo          bool
+	mu            sync.Mutex
+	attempts      map[string]attempt
+	loginSlots    chan struct{}
+	resetAttempts attempt
 }
 
 func New(db *sql.DB, origin string, secure, demo bool) *App {
@@ -213,7 +214,14 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	}
 	_, e = tx.Exec("DELETE FROM sessions WHERE expires_at<=?", now.Unix())
 	if e == nil {
-		_, e = tx.Exec("INSERT INTO sessions(token,user_id,csrf,expires_at) VALUES(?,?,?,?)", digest(session), u.ID, u.CSRF, now.Add(24*time.Hour).Unix())
+		var result sql.Result
+		result, e = tx.Exec("INSERT INTO sessions(token,user_id,csrf,expires_at) SELECT ?,id,?,? FROM users WHERE id=? AND password_hash=?", digest(session), u.CSRF, now.Add(24*time.Hour).Unix(), u.ID, hash)
+		if e == nil {
+			if count, _ := result.RowsAffected(); count == 0 {
+				fail(w, 401, "E-mail ou senha incorretos.")
+				return
+			}
+		}
 	}
 	if e == nil {
 		_, e = tx.Exec("INSERT INTO audit(user_id,entity,entity_id,action) VALUES(?,'session',?,'login')", u.ID, u.ID)
@@ -244,6 +252,82 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request, u User) {
 var errHouseholdFull = errors.New("a família já possui duas pessoas")
 
 const registrationKeyDigest = "25e53b69d0314203d8c2e180702c566d94a69ca7e0fd26c4d37348c9e15a28cc"
+
+const passwordResetDigest = "2dc0d3efabfba6279a29f8da105b3b451cc3a43c5674ad199e17428bdce0ec50"
+
+func (a *App) resetPassword(w http.ResponseWriter, r *http.Request) {
+	if a.Demo || !a.acceptsOrigin(r.Header.Get("Origin")) {
+		fail(w, 403, "Redefinição indisponível nesta origem.")
+		return
+	}
+	var input struct {
+		Email    string `json:"email"`
+		Code     string `json:"code"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+	if email == "" || len(email) > 254 || len(input.Password) < 12 || len(input.Password) > 1024 {
+		fail(w, 400, "Confira o e-mail e use uma senha de 12 a 1024 caracteres.")
+		return
+	}
+
+	// The code is shared, so the limit applies across all emails and IPs.
+	now := time.Now()
+	a.mu.Lock()
+	if !now.Before(a.resetAttempts.until) {
+		a.resetAttempts = attempt{until: now.Add(15 * time.Minute)}
+	}
+	if a.resetAttempts.count >= 5 {
+		a.mu.Unlock()
+		fail(w, 429, "Muitas tentativas de redefinição. Aguarde até 15 minutos.")
+		return
+	}
+	a.resetAttempts.count++
+	a.mu.Unlock()
+
+	if subtle.ConstantTimeCompare([]byte(digest(input.Code)), []byte(passwordResetDigest)) != 1 {
+		fail(w, 403, "E-mail ou código de redefinição inválido.")
+		return
+	}
+	select {
+	case a.loginSlots <- struct{}{}:
+		defer func() { <-a.loginSlots }()
+	default:
+		fail(w, 429, "Aguarde um instante e tente novamente.")
+		return
+	}
+	hash := HashPassword(input.Password)
+	tx, err := a.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, 500, "Não foi possível redefinir a senha.")
+		return
+	}
+	defer tx.Rollback()
+
+	var id int64
+	err = tx.QueryRow("UPDATE users SET password_hash=? WHERE email=? RETURNING id", hash, email).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 403, "E-mail ou código de redefinição inválido.")
+		return
+	}
+	if err == nil {
+		_, err = tx.Exec("DELETE FROM sessions WHERE user_id=?", id)
+	}
+	if err == nil {
+		_, err = tx.Exec("INSERT INTO audit(user_id,entity,entity_id,action) VALUES(?,'user',?,'password_reset')", id, id)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		fail(w, 500, "Não foi possível redefinir a senha.")
+		return
+	}
+	reply(w, 200, map[string]bool{"ok": true})
+}
 
 func (a *App) registration(w http.ResponseWriter, r *http.Request) {
 	if a.Demo || !a.acceptsOrigin(r.Header.Get("Origin")) {

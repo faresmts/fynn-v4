@@ -271,6 +271,33 @@
       busy = false;
     }
   }
+  let resettingPassword = $state(false);
+  let resetCode = $state('');
+  let resetPassword = $state('');
+  let resetConfirmation = $state('');
+  function togglePasswordReset(open: boolean) {
+    resettingPassword = open;
+    resetCode = resetPassword = resetConfirmation = password = '';
+    error = notice = '';
+  }
+  async function submitPasswordReset() {
+    if (busy) return;
+    if (resetPassword !== resetConfirmation) {
+      error = 'As senhas digitadas são diferentes.';
+      return;
+    }
+    busy = true;
+    error = '';
+    try {
+      await api('/password-reset', 'POST', { email, code: resetCode, password: resetPassword });
+      togglePasswordReset(false);
+      notice = 'Senha redefinida. Entre com sua nova senha.';
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
   async function login(isDemo = false) {
     busy = true;
     error = '';
@@ -690,6 +717,8 @@
       >
       {#if registering && !demo}
         <h1>{unlocked ? 'Cadastrar morador' : 'Autorizar cadastro'}</h1>
+      {:else if resettingPassword}
+        <h1>Redefinir senha</h1>
       {:else}
       <h1>Entre na sua conta</h1>
       <p>Suas finanças pessoais e da casa,<br />organizadas em um só lugar.</p>
@@ -710,6 +739,15 @@
           {/if}
           <button class="primary full" disabled={busy}>{busy ? 'Aguarde…' : unlocked ? 'Criar conta' : 'Continuar'}</button>
           <a class="login-secondary-link" href="/">Voltar ao login</a>
+        </form>
+      {:else if resettingPassword}
+        <form onsubmit={(event) => { event.preventDefault(); void submitPasswordReset(); }}>
+          <label>E-mail<input type="email" autocomplete="username" bind:value={email} required maxlength="254" /></label>
+          <label>Código de redefinição<input type="password" autocomplete="off" bind:value={resetCode} required /></label>
+          <label>Nova senha (mínimo de 12 caracteres)<input type="password" autocomplete="new-password" bind:value={resetPassword} required minlength="12" maxlength="1024" /></label>
+          <label>Confirme a nova senha<input type="password" autocomplete="new-password" bind:value={resetConfirmation} required minlength="12" maxlength="1024" /></label>
+          <button class="primary full" disabled={busy}>{busy ? 'Redefinindo…' : 'Redefinir senha'}</button>
+          <button type="button" class="login-secondary-link" disabled={busy} onclick={() => togglePasswordReset(false)}>Voltar ao login</button>
         </form>
       {:else}
       <form
@@ -741,7 +779,12 @@
           /></button
         >
       </form>
-      {#if !demo}<a class="login-secondary-link" href="/registro">Cadastrar morador</a>{/if}
+      {#if !demo}
+        <div class="login-links">
+          <button type="button" class="login-secondary-link" disabled={busy} onclick={() => togglePasswordReset(true)}>Esqueci minha senha</button>
+          <a class="login-secondary-link" href="/registro">Cadastrar morador</a>
+        </div>
+      {/if}
       {/if}
       {#if demo}<div class="demo-entry">
           <span>Ambiente local com dados fictícios</span><button
