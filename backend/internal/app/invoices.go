@@ -19,10 +19,11 @@ type cardMonthTotal struct {
 func (a *App) cardMonthTotals(u User, month string) ([]cardMonthTotal, error) {
 	rows, err := a.DB.Query(`SELECT c.id,sum(l.amount_cents),
 	sum(CASE WHEN s.line_id IS NOT NULL THEN l.amount_cents ELSE 0 END),
-	sum(CASE WHEN i.status='open' AND coalesce(t.status,'pending')!='paid' THEN l.amount_cents ELSE 0 END)
+	sum(CASE WHEN i.status='open' AND coalesce(t.status,'pending')='pending' THEN l.amount_cents ELSE 0 END)
 	FROM cards c JOIN card_invoices i ON i.card_id=c.id JOIN card_installments l ON l.invoice_id=i.id
 	LEFT JOIN shared_invoice_lines s ON s.line_id=l.id LEFT JOIN transactions t ON t.id=l.transaction_id
-	WHERE c.owner_id=? AND c.household_id=? AND i.reference_month=? AND i.status!='cancelled' GROUP BY c.id`, u.ID, u.HouseholdID, month)
+	WHERE c.owner_id=? AND c.household_id=? AND i.reference_month=? AND i.status!='cancelled'
+	AND coalesce(t.status,'pending')!='cancelled' GROUP BY c.id`, u.ID, u.HouseholdID, month)
 	if err != nil {
 		return nil, err
 	}
@@ -45,15 +46,25 @@ type statementLine struct {
 }
 
 type statement struct {
-	Month  string          `json:"month"`
-	Status string          `json:"status"`
-	Lines  []statementLine `json:"lines"`
-	Total  int64           `json:"total_cents"`
-	Due    int64           `json:"due_cents"`
+	Month       string          `json:"month"`
+	Status      string          `json:"status"`
+	Lines       []statementLine `json:"lines"`
+	Total       int64           `json:"total_cents"`
+	Due         int64           `json:"due_cents"`
+	DueDate     *string         `json:"due_date"`
+	ClosingDate *string         `json:"closing_date"`
 }
 
 func openInvoice(tx *sql.Tx, card int64, month string) (int64, error) {
-	_, err := tx.Exec(`INSERT INTO card_invoices(card_id,reference_month,due_date,total_cents) VALUES(?,?,date(?||'-01','+1 month','-1 day'),0) ON CONFLICT(card_id,reference_month) DO NOTHING`, card, month, month)
+	var due, closing int
+	if err := tx.QueryRow("SELECT due_day,closing_day FROM cards WHERE id=?", card).Scan(&due, &closing); err != nil {
+		return 0, err
+	}
+	dueDate, closingDate, err := cardDates(month, due, closing)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.Exec(`INSERT INTO card_invoices(card_id,reference_month,due_date,closing_date,total_cents) VALUES(?,?,?,?,0) ON CONFLICT(card_id,reference_month) DO NOTHING`, card, month, dueDate, closingDate)
 	if err != nil {
 		return 0, err
 	}
@@ -66,14 +77,14 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 	s := statement{Month: month, Status: "open", Lines: []statementLine{}}
 	var name string
 	var status sql.NullString
-	err := tx.QueryRow(`SELECT c.name,i.status FROM cards c LEFT JOIN card_invoices i ON i.card_id=c.id AND i.reference_month=? WHERE c.id=? AND c.owner_id=? AND c.household_id=? AND c.active=1`, month, card, owner.ID, owner.HouseholdID).Scan(&name, &status)
+	err := tx.QueryRow(`SELECT c.name,i.status,i.due_date,i.closing_date FROM cards c LEFT JOIN card_invoices i ON i.card_id=c.id AND i.reference_month=? WHERE c.id=? AND c.owner_id=? AND c.household_id=? AND c.active=1`, month, card, owner.ID, owner.HouseholdID).Scan(&name, &status, &s.DueDate, &s.ClosingDate)
 	if err != nil || !status.Valid {
 		return s, name, err
 	}
 	s.Status = status.String
 	rows, err := tx.Query(`SELECT l.id,EXISTS(SELECT 1 FROM shared_invoice_lines s WHERE s.line_id=l.id),l.purchase_date,l.description,l.amount_cents,coalesce(t.status,'pending')
  FROM card_installments l JOIN card_invoices i ON i.id=l.invoice_id LEFT JOIN transactions t ON t.id=l.transaction_id
- WHERE i.card_id=? AND i.reference_month=? ORDER BY l.purchase_date,l.id`, card, month)
+ WHERE i.card_id=? AND i.reference_month=? AND coalesce(t.status,'pending')!='cancelled' ORDER BY l.purchase_date,l.id`, card, month)
 	if err != nil {
 		return s, name, err
 	}

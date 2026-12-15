@@ -86,6 +86,11 @@ export type Rule = {
   account_id: number;
   category_id: number;
   starts_on: string;
+  type: 'expense' | 'income';
+  frequency: 'monthly' | 'annual';
+  ends_on: string;
+  adjusted_cents: number;
+  adjusted_from: string;
 };
 export type Settlement = {
   id: number;
@@ -108,6 +113,7 @@ export type Goal = {
   deadline: string | null;
   visibility: string;
   progress_bps: number;
+  priority: number;
 };
 export type IncomeSnapshot = {
   id: number;
@@ -131,4 +137,66 @@ export type SharingSummary = {
     ratio_bps: number;
   }[];
   message?: string;
+};
+
+export type ProjectedPeriod = {
+  date: string;
+  income_cents: number;
+  expense_cents: number;
+  balance_cents: number;
+};
+
+export type CashForecast = {
+  as_of: string;
+  opening_cents: number;
+  minimum_cents: number;
+  first_negative_date?: string;
+  next_income_date?: string;
+  budget_through: string;
+  committed_cents: number;
+  reserved_cents: number;
+  available_cents: number;
+  daily_limit_cents: number | null;
+  days: ProjectedPeriod[];
+  months: ProjectedPeriod[];
+  events: {
+    source: 'transaction' | 'recurring' | 'invoice' | 'financing' | 'provision' | 'estimate';
+    source_id: number;
+    kind: 'income' | 'expense';
+    description: string;
+    due_date: string;
+    cash_date?: string;
+    amount_cents: number;
+  }[];
+  provisions: Provision[];
+  goal_plans: PlannedGoal[];
+  health: {
+    ninety_day_balance_cents: number | null;
+    next_month_income_cents: number;
+    next_month_cost_cents: number;
+    commitment_bps: number | null;
+    savings_bps: number | null;
+    runway_tenths: number | null;
+    next_month_known_commitments_cents: number;
+  };
+  unscheduled_financings: string[];
+};
+
+export type PlannedGoal = {
+  id: number;
+  name: string;
+  deadline: string;
+  remaining_cents: number;
+  monthly_cents: number;
+  expected_month?: string;
+};
+
+export type Provision = {
+  id: number;
+  name: string;
+  target_cents: number;
+  reserved_cents: number;
+  due_date: string;
+  transaction_id?: number;
+  monthly_cents: number;
 };

@@ -67,8 +67,17 @@ func today() string {
 	return time.Now().In(loc).Format("2006-01-02")
 }
 func textValid(s string, max int) bool { return len(strings.TrimSpace(s)) > 0 && len(s) <= max }
+
+type rowQuerier interface {
+	Query(string, ...any) (*sql.Rows, error)
+}
+
 func (a *App) accountList(u User) ([]Account, error) {
-	rows, e := a.DB.Query(`SELECT a.id,a.name,a.kind,a.opening_cents,a.opening_date,a.opening_cents+COALESCE((SELECT SUM(CASE WHEN t.type='income' OR t.destination_id=a.id THEN t.amount_cents ELSE -t.amount_cents END) FROM transactions t WHERE (t.account_id=a.id OR t.destination_id=a.id) AND t.status='paid' AND t.paid_date<=?),0) FROM accounts a WHERE a.owner_id=? AND a.household_id=? AND a.archived=0 ORDER BY a.id`, today(), u.ID, u.HouseholdID)
+	return accountsAt(a.DB, u, today())
+}
+
+func accountsAt(db rowQuerier, u User, date string) ([]Account, error) {
+	rows, e := db.Query(`SELECT a.id,a.name,a.kind,a.opening_cents,a.opening_date,a.opening_cents+COALESCE((SELECT SUM(CASE WHEN t.type='income' OR t.destination_id=a.id THEN t.amount_cents ELSE -t.amount_cents END) FROM transactions t WHERE (t.account_id=a.id OR t.destination_id=a.id) AND t.status='paid' AND t.paid_date<=?),0) FROM accounts a WHERE a.owner_id=? AND a.household_id=? AND a.archived=0 ORDER BY a.id`, date, u.ID, u.HouseholdID)
 	if e != nil {
 		return nil, e
 	}
@@ -375,7 +384,7 @@ func (a *App) updateTransaction(w http.ResponseWriter, r *http.Request, u User) 
 	defer tx.Rollback()
 	var status, kind, opening string
 	var version int
-	e = tx.QueryRow("SELECT t.status,t.version,t.type,a.opening_date FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.card_id IS NULL AND NOT EXISTS(SELECT 1 FROM card_invoices i WHERE i.payment_transaction_id=t.id) AND t.id=? AND t.owner_id=? AND t.household_id=?", id, u.ID, u.HouseholdID).Scan(&status, &version, &kind, &opening)
+	e = tx.QueryRow("SELECT t.status,t.version,t.type,a.opening_date FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.card_id IS NULL AND NOT EXISTS(SELECT 1 FROM card_invoices i WHERE i.payment_transaction_id=t.id) AND NOT EXISTS(SELECT 1 FROM financing_payments p WHERE p.transaction_id=t.id) AND t.id=? AND t.owner_id=? AND t.household_id=?", id, u.ID, u.HouseholdID).Scan(&status, &version, &kind, &opening)
 	if e != nil {
 		fail(w, 404, "Lançamento não encontrado.")
 		return

@@ -1,15 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import InvoiceCSV from './InvoiceCSV.svelte';
-  import type { Account } from './types';
+  import type { Account, Category } from './types';
   type Statement = {
-    month: string; status: string; total_cents: number; due_cents: number;
+    month: string; status: string; total_cents: number; due_cents: number; due_date: string | null; closing_date: string | null;
     lines: {id:number; shared:boolean; date:string; description:string; amount_cents:number}[];
   };
-  let {card, month, accounts, csrf, api, money, onChanged}: {
+  let {card, month, accounts, csrf, api, money, onChanged, categories}: {
     card:number; month:string; accounts: Account[]; csrf:string;
     api:<T>(path:string,method?:string,body?:unknown)=>Promise<T>;
     money:(amount:number)=>string; onChanged:()=>Promise<void>;
+    categories: Category[];
   } = $props();
   let statement = $state<Statement | null>(null), selectedAccount = $state('');
   let error = $state(''), busy = $state(false), feedback = $state('');
@@ -56,6 +57,8 @@
     <div class="panel-heading"><div>
       <h2>Fatura {month.slice(5)}/{month.slice(0,4)}</h2>
       <p>{statement.lines.length} gasto(s) · {statement.status === 'paid' ? 'Paga' : 'Em aberto'}</p>
+      {#if statement.closing_date}<p>Fechamento em {statement.closing_date.split('-').reverse().join('/')}</p>{/if}
+      {#if statement.due_date}<p>Vencimento em {statement.due_date.split('-').reverse().join('/')}</p>{/if}
     </div><strong>{money(statement.total_cents)}</strong></div>
     {#if statement.lines.length}
       <div class="statement-table"><table>
@@ -82,7 +85,7 @@
   {:else if !error}<p>Carregando fatura…</p>{/if}
 </section>
 {#if statement?.status === 'open'}
-  <InvoiceCSV {card} {month} {csrf} {money} onImported={refresh} />
+  <InvoiceCSV {card} {month} {csrf} {money} {categories} onImported={refresh} />
 {/if}
 <style>
   .statement-table { max-height: 28rem; overflow: auto; }

@@ -3,6 +3,7 @@ package app
 import (
 	"meu-financeiro/internal/domain"
 	"net/http"
+	"strings"
 )
 
 type Rule struct {
@@ -13,10 +14,38 @@ type Rule struct {
 	AccountID   int64  `json:"account_id"`
 	CategoryID  int64  `json:"category_id"`
 	StartsOn    string `json:"starts_on"`
+	Type        string `json:"type"`
+	Frequency   string `json:"frequency"`
+	EndsOn      string `json:"ends_on"`
+	Adjusted    int64  `json:"adjusted_cents"`
+	AdjustFrom  string `json:"adjusted_from"`
+}
+
+// scheduledDate takes a validated competence month in YYYY-MM format.
+func (r Rule) scheduledDate(month string) (string, bool) {
+	if month < r.StartsOn || (r.Frequency == "annual" && month[5:] != r.StartsOn[5:]) {
+		return "", false
+	}
+	date, err := domain.DueDate(month, r.Day)
+	return date, err == nil && (r.EndsOn == "" || date <= r.EndsOn)
+}
+
+func (r Rule) amountAt(month string) int64 {
+	if r.AdjustFrom != "" && month >= r.AdjustFrom {
+		return r.Adjusted
+	}
+	return r.Amount
 }
 
 func (a *App) ruleList(u User) ([]Rule, error) {
-	rows, e := a.DB.Query("SELECT id,description,amount_cents,day,account_id,category_id,starts_on FROM recurring_rules WHERE owner_id=? AND household_id=? AND active=1 ORDER BY day", u.ID, u.HouseholdID)
+	return activeRules(a.DB, u)
+}
+
+func activeRules(db rowQuerier, u User) ([]Rule, error) {
+	rows, e := db.Query(`SELECT r.id,r.description,r.amount_cents,r.day,r.account_id,r.category_id,
+r.starts_on,r.type,r.frequency,r.ends_on,r.adjusted_cents,r.adjusted_from FROM recurring_rules r
+JOIN accounts a ON a.id=r.account_id AND a.archived=0
+WHERE r.owner_id=? AND r.household_id=? AND r.active=1 ORDER BY r.day,r.id`, u.ID, u.HouseholdID)
 	if e != nil {
 		return nil, e
 	}
@@ -24,7 +53,7 @@ func (a *App) ruleList(u User) ([]Rule, error) {
 	out := []Rule{}
 	for rows.Next() {
 		var x Rule
-		if e = rows.Scan(&x.ID, &x.Description, &x.Amount, &x.Day, &x.AccountID, &x.CategoryID, &x.StartsOn); e != nil {
+		if e = rows.Scan(&x.ID, &x.Description, &x.Amount, &x.Day, &x.AccountID, &x.CategoryID, &x.StartsOn, &x.Type, &x.Frequency, &x.EndsOn, &x.Adjusted, &x.AdjustFrom); e != nil {
 			return nil, e
 		}
 		out = append(out, x)
@@ -44,23 +73,45 @@ func (a *App) createRule(w http.ResponseWriter, r *http.Request, u User) {
 	if !decode(w, r, &x) {
 		return
 	}
-	if !domain.Month(x.StartsOn) || x.Day < 1 || x.Day > 31 {
-		fail(w, 400, "Confira o mês inicial e o dia do vencimento.")
+	if x.Type == "" {
+		x.Type = "expense"
+	}
+	if x.Frequency == "" {
+		x.Frequency = "monthly"
+	}
+	if (x.Type != "expense" && x.Type != "income") || (x.Frequency != "monthly" && x.Frequency != "annual") {
+		fail(w, 400, "Confira o tipo e a frequência da recorrência.")
 		return
 	}
-	date, _ := domain.DueDate(x.StartsOn, x.Day)
+	date, e := domain.DueDate(x.StartsOn, x.Day)
+	if e != nil {
+		fail(w, 400, "Confira o mês inicial e o dia da ocorrência.")
+		return
+	}
+	if x.EndsOn != "" && (!domain.Date(x.EndsOn) || x.EndsOn < date) {
+		fail(w, 400, "A data de término deve ser igual ou posterior à primeira ocorrência.")
+		return
+	}
+	if x.AdjustFrom != "" || x.Adjusted != 0 {
+		if !domain.Month(x.AdjustFrom) || x.AdjustFrom < x.StartsOn || !domain.ValidAmount(x.Adjusted) ||
+			x.EndsOn != "" && x.AdjustFrom > x.EndsOn[:7] {
+			fail(w, 400, "Informe o novo valor e o mês do reajuste dentro da vigência da regra.")
+			return
+		}
+	}
 	tx, e := a.DB.Begin()
 	if e != nil {
 		fail(w, 500, "Não foi possível salvar.")
 		return
 	}
 	defer tx.Rollback()
-	input := TransactionInput{Type: "expense", Description: x.Description, Amount: x.Amount, AccountID: x.AccountID, CategoryID: &x.CategoryID, Date: date, Competence: x.StartsOn, DueDate: date, Status: "pending", Visibility: "private"}
+	input := TransactionInput{Type: x.Type, Description: x.Description, Amount: x.Amount, AccountID: x.AccountID, CategoryID: &x.CategoryID, Date: date, Competence: x.StartsOn, DueDate: date, Status: "pending", Visibility: "private"}
 	if e = validateTransaction(tx, u, input); e != nil {
 		fail(w, 400, e.Error())
 		return
 	}
-	res, e := tx.Exec("INSERT INTO recurring_rules(household_id,owner_id,account_id,category_id,description,amount_cents,day,starts_on) VALUES(?,?,?,?,?,?,?,?)", u.HouseholdID, u.ID, x.AccountID, x.CategoryID, x.Description, x.Amount, x.Day, x.StartsOn)
+	res, e := tx.Exec(`INSERT INTO recurring_rules(household_id,owner_id,account_id,category_id,description,amount_cents,day,starts_on,type,frequency,ends_on,adjusted_cents,adjusted_from)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.HouseholdID, u.ID, x.AccountID, x.CategoryID, strings.TrimSpace(x.Description), x.Amount, x.Day, x.StartsOn, x.Type, x.Frequency, x.EndsOn, x.Adjusted, x.AdjustFrom)
 	if e != nil {
 		fail(w, 500, "Não foi possível salvar.")
 		return
@@ -83,24 +134,26 @@ func (a *App) generateRules(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, 400, "Competência inválida.")
 		return
 	}
-	rules, e := a.ruleList(u)
-	if e != nil {
-		fail(w, 500, "Não foi possível gerar as contas.")
-		return
-	}
-	tx, e := a.DB.Begin()
+	tx, e := a.DB.BeginTx(r.Context(), nil)
 	if e != nil {
 		fail(w, 500, "Não foi possível gerar as contas.")
 		return
 	}
 	defer tx.Rollback()
+	rules, e := activeRules(tx, u)
+	if e != nil {
+		fail(w, 500, "Não foi possível gerar as contas.")
+		return
+	}
 	var count int64
 	for _, x := range rules {
-		if x.StartsOn > input.Month {
+		date, scheduled := x.scheduledDate(input.Month)
+		if !scheduled {
 			continue
 		}
-		date, _ := domain.DueDate(input.Month, x.Day)
-		res, err := tx.Exec(`INSERT INTO transactions(household_id,owner_id,type,description,amount_cents,expected_cents,account_id,category_id,date,competence,due_date,status,visibility,recurring_rule_id) VALUES(?,?,'expense',?,?,?,?,?,?,?,?,'pending','private',?) ON CONFLICT(recurring_rule_id,competence) DO NOTHING`, u.HouseholdID, u.ID, x.Description, x.Amount, x.Amount, x.AccountID, x.CategoryID, date, input.Month, date, x.ID)
+		amount := x.amountAt(input.Month)
+		res, err := tx.Exec(`INSERT INTO transactions(household_id,owner_id,type,description,amount_cents,expected_cents,account_id,category_id,date,competence,due_date,status,visibility,recurring_rule_id)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending','private',?) ON CONFLICT(recurring_rule_id,competence) DO NOTHING`, u.HouseholdID, u.ID, x.Type, x.Description, amount, amount, x.AccountID, x.CategoryID, date, input.Month, date, x.ID)
 		if err != nil {
 			fail(w, 500, "Não foi possível gerar as contas.")
 			return

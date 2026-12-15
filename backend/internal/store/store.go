@@ -27,7 +27,7 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if version > 11 {
+	if version > 13 {
 		db.Close()
 		return nil, fmt.Errorf("unsupported schema version %d", version)
 	}
@@ -363,6 +363,71 @@ PRAGMA user_version=8;`)
 		amount_cents INTEGER NOT NULL CHECK(amount_cents>0));
 		CREATE INDEX financing_payments_history ON financing_payments(financing_id,paid_on,id);
 		PRAGMA user_version=11;`)
+		if e != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version <= 11 {
+		tx, e := db.Begin()
+		if e != nil {
+			db.Close()
+			return nil, e
+		}
+		_, e = tx.Exec(`
+ALTER TABLE recurring_rules ADD COLUMN type TEXT NOT NULL DEFAULT 'expense' CHECK(type IN ('expense','income'));
+ALTER TABLE recurring_rules ADD COLUMN frequency TEXT NOT NULL DEFAULT 'monthly' CHECK(frequency IN ('monthly','annual'));
+ALTER TABLE recurring_rules ADD COLUMN ends_on TEXT NOT NULL DEFAULT '';
+PRAGMA user_version=12;`)
+		if e != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version <= 12 {
+		tx, e := db.Begin()
+		if e != nil {
+			db.Close()
+			return nil, e
+		}
+		_, e = tx.Exec(`
+CREATE TABLE planning_provisions(
+ id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id),
+ name TEXT NOT NULL, target_cents INTEGER NOT NULL CHECK(target_cents>0),
+ reserved_cents INTEGER NOT NULL CHECK(reserved_cents BETWEEN 0 AND target_cents),
+ due_date TEXT NOT NULL, transaction_id INTEGER UNIQUE REFERENCES transactions(id)
+);
+CREATE INDEX planning_provisions_owner ON planning_provisions(owner_id);
+ALTER TABLE cards ADD COLUMN due_day INTEGER NOT NULL DEFAULT 0 CHECK(due_day BETWEEN 0 AND 31);
+ALTER TABLE cards ADD COLUMN closing_day INTEGER NOT NULL DEFAULT 0 CHECK(closing_day BETWEEN 0 AND 31);
+ALTER TABLE financings ADD COLUMN first_due_date TEXT NOT NULL DEFAULT '';
+ALTER TABLE financings ADD COLUMN account_id INTEGER REFERENCES accounts(id);
+ALTER TABLE financing_payments ADD COLUMN transaction_id INTEGER REFERENCES transactions(id);
+ALTER TABLE recurring_rules ADD COLUMN adjusted_cents INTEGER NOT NULL DEFAULT 0 CHECK(adjusted_cents>=0);
+ALTER TABLE recurring_rules ADD COLUMN adjusted_from TEXT NOT NULL DEFAULT '';
+ALTER TABLE goals ADD COLUMN priority INTEGER NOT NULL DEFAULT 0 CHECK(priority BETWEEN 0 AND 10);
+CREATE TABLE planning_category_forecasts(
+ id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id),
+ as_of TEXT NOT NULL, month TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ predictions TEXT NOT NULL
+);
+CREATE INDEX planning_category_forecasts_owner ON planning_category_forecasts(owner_id,month,id);
+CREATE TABLE card_purchase_requests(
+ card_id INTEGER NOT NULL REFERENCES cards(id),
+ request_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+ PRIMARY KEY(card_id,request_key)
+);
+PRAGMA user_version=13;`)
 		if e != nil {
 			tx.Rollback()
 			db.Close()

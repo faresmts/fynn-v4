@@ -1066,6 +1066,8 @@ input[type='file'] { padding:10px; }
 .statement-heading p { margin-top: 4px; }
 .statement-heading label { margin: 0; }
 .overview-invoices { margin: 20px 0; }
+.forecast-entry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.forecast-entry p { margin: 4px 0 0; color: var(--muted); }
 .overview-invoices .panel-heading { flex-wrap: wrap; gap: 12px; }
 .overview-invoices dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 16px; margin: 0; }
 .overview-invoices dt { color: var(--muted); }

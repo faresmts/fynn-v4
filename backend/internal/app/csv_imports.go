@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +27,8 @@ type csvExpense struct {
 
 type csvReviewLine struct {
 	csvExpense
-	Duplicate bool `json:"duplicate"`
+	Duplicate         bool  `json:"duplicate"`
+	SuggestedCategory int64 `json:"suggested_category_id,omitempty"`
 }
 
 type csvReview struct {
@@ -158,22 +160,23 @@ func (a *App) csvImport(confirm bool) func(http.ResponseWriter, *http.Request, U
 		const maxCSV = 8 << 20
 		r.Body = http.MaxBytesReader(w, r.Body, maxCSV+(1<<20))
 		if e := r.ParseMultipartForm(maxCSV); e != nil {
-			fail(w, 400, "Envie um arquivo CSV de até 8 MB.")
+			fail(w, 400, "Envie uma fatura CSV ou PDF de até 8 MB.")
 			return
 		}
+		defer r.MultipartForm.RemoveAll()
 		f, h, e := r.FormFile("file")
 		if e != nil {
-			fail(w, 400, "Escolha o arquivo CSV.")
+			fail(w, 400, "Escolha a fatura.")
 			return
 		}
 		defer f.Close()
 		if h.Size > maxCSV {
-			fail(w, 413, "O CSV excede 8 MB.")
+			fail(w, 413, "A fatura excede 8 MB.")
 			return
 		}
 		data, e := io.ReadAll(f)
 		if e != nil {
-			fail(w, 400, "Falha ao ler o CSV.")
+			fail(w, 400, "Falha ao ler a fatura.")
 			return
 		}
 		month := r.FormValue("month")
@@ -185,7 +188,12 @@ func (a *App) csvImport(confirm bool) func(http.ResponseWriter, *http.Request, U
 			return
 		}
 		year := month[:4]
-		review, e := expenseCSV(data, year)
+		var review csvReview
+		if bytes.HasPrefix(data, []byte("%PDF-")) {
+			review, e = readPDFExpenses(r.Context(), data, year)
+		} else {
+			review, e = expenseCSV(data, year)
+		}
 		if e != nil {
 			fail(w, 422, e.Error())
 			return
@@ -227,6 +235,17 @@ func (a *App) csvImport(confirm bool) func(http.ResponseWriter, *http.Request, U
 		fingerprint := fmt.Sprintf("%x/%d/%d/%s/%s/%d/%v", sha256.Sum256(data), u.ID, cardID, month, year, review.New, review.Lines)
 		review.Token = fmt.Sprintf("%x", sha256.Sum256([]byte(fingerprint)))
 		if !confirm {
+			suggestions, err := merchantCategories(tx, u)
+			if err != nil {
+				fail(w, 500, "Não foi possível sugerir as categorias da fatura.")
+				return
+			}
+			for i := range review.Lines {
+				line := &review.Lines[i]
+				if !line.Duplicate {
+					line.SuggestedCategory = suggestions[strings.ToLower(strings.TrimSpace(line.Description))]
+				}
+			}
 			reply(w, 200, review)
 			return
 		}
@@ -234,16 +253,37 @@ func (a *App) csvImport(confirm bool) func(http.ResponseWriter, *http.Request, U
 			fail(w, 409, "A prévia mudou. Revise a fatura novamente.")
 			return
 		}
+		var choices map[int]int64
+		if raw := r.FormValue("categories"); raw != "" {
+			if json.Unmarshal([]byte(raw), &choices) != nil || len(choices) > len(review.Lines) {
+				fail(w, 400, "Confira as categorias revisadas.")
+				return
+			}
+		}
+		for index, category := range choices {
+			var valid bool
+			if index < 0 || index >= len(review.Lines) || category < 0 {
+				fail(w, 400, "Confira as categorias revisadas.")
+				return
+			}
+			if category > 0 {
+				e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM categories WHERE id=? AND household_id=? AND type='expense')", category, u.HouseholdID).Scan(&valid)
+				if e != nil || !valid {
+					fail(w, 400, "Categoria inválida para a fatura.")
+					return
+				}
+			}
+		}
 		invoiceID, e := openInvoice(tx, cardID, month)
 		if e != nil {
 			fail(w, 409, "A fatura está fechada ou indisponível.")
 			return
 		}
-		for _, line := range review.Lines {
+		for index, line := range review.Lines {
 			if line.Duplicate {
 				continue
 			}
-			_, e = tx.Exec(`INSERT INTO card_installments(invoice_id,description,amount_cents,purchase_date) VALUES(?,?,?,?)`, invoiceID, line.Description, line.Amount, line.Date)
+			_, e = tx.Exec(`INSERT INTO card_installments(invoice_id,description,amount_cents,purchase_date,category_id) VALUES(?,?,?,?,nullif(?,0))`, invoiceID, line.Description, line.Amount, line.Date, choices[index])
 			if e != nil {
 				fail(w, 500, "Falha ao inserir os gastos da fatura.")
 				return
@@ -259,4 +299,32 @@ func (a *App) csvImport(confirm bool) func(http.ResponseWriter, *http.Request, U
 		}
 		reply(w, 200, map[string]int{"inserted": review.New, "skipped": review.Duplicate})
 	}
+}
+
+func merchantCategories(tx *sql.Tx, u User) (map[string]int64, error) {
+	rows, err := tx.Query(`
+	SELECT t.description,t.category_id,t.date FROM transactions t
+	WHERE t.owner_id=? AND t.household_id=? AND t.type='expense' AND t.category_id IS NOT NULL AND t.status='paid'
+	UNION ALL
+	SELECT l.description,l.category_id,l.purchase_date FROM card_installments l
+	JOIN card_invoices i ON i.id=l.invoice_id JOIN cards c ON c.id=i.card_id
+	WHERE c.owner_id=? AND c.household_id=? AND l.category_id IS NOT NULL AND i.status!='cancelled'
+	ORDER BY 3 DESC,2,1 LIMIT 5000`, u.ID, u.HouseholdID, u.ID, u.HouseholdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var description, date string
+		var category int64
+		if err := rows.Scan(&description, &category, &date); err != nil {
+			return nil, err
+		}
+		key := strings.ToLower(strings.TrimSpace(description))
+		if _, exists := out[key]; !exists {
+			out[key] = category
+		}
+	}
+	return out, rows.Err()
 }

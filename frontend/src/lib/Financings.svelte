@@ -1,16 +1,30 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { Account } from './types';
   type Payment = {id:number; paid_on:string; amount_cents:number};
-  type Contract = {id:number; name:string; total_cents:number; paid_cents:number; installments:number; installment_cents:number; payments:Payment[]};
+  type Contract = {id:number; name:string; total_cents:number; paid_cents:number; installments:number; installment_cents:number; first_due_date:string; account_id:number; payments:Payment[]};
   const today = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/Fortaleza',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   let dates=$state<Record<number,string>>({});
-  let {api,money,cents}: {
+  let {api,money,cents,accounts}: {
     api:<T>(path:string,method?:string,body?:unknown)=>Promise<T>;
     money:(n:number)=>string; cents:(s:string)=>number;
+    accounts: Account[];
   }=$props();
   let items=$state<Contract[]>([]), busy=$state(false), loaded=$state(false);
   let name=$state(''), total=$state(''), paid=$state('0'), amount=$state(''), count=$state<number>();
   let error=$state(''), notice=$state('');
+  let schedules=$state<Record<number,{date:string; account:number}>>({});
+  async function saveSchedule(contract: Contract) {
+    const schedule = schedules[contract.id];
+    if (busy || !schedule) return;
+    busy=true; error=''; notice='';
+    try {
+      await api('/financings/'+contract.id+'/schedule','PUT',{first_due_date:schedule.date,account_id:schedule.account});
+      notice='Cronograma salvo na projeção de caixa.';
+      delete schedules[contract.id];
+      await load();
+    } catch (e) { error=(e as Error).message; } finally { busy=false; }
+  }
   async function load(){
     try {items=await api<Contract[]>('/financings');loaded=true;}
     catch(e){error=(e as Error).message;}
@@ -71,6 +85,21 @@
         <div><dt>Falta pagar</dt><dd>{money(remaining)}</dd></div>
         <div><dt>Parcelas pagas no histórico</dt><dd>{contract.payments.length}</dd></div>
       </dl>
+      {#if remaining > 0}
+        {#if schedules[contract.id]}
+          <form onsubmit={(event)=>{event.preventDefault();void saveSchedule(contract);}}>
+            <label>Primeiro vencimento do contrato<input type="date" required bind:value={schedules[contract.id].date} /></label>
+            <label>Conta de pagamento<select required bind:value={schedules[contract.id].account}>
+              <option value={0} disabled>Selecione</option>
+              {#each accounts as account (account.id)}<option value={account.id}>{account.name}</option>{/each}
+            </select></label>
+            <button class="secondary" disabled={busy}>Salvar cronograma</button>
+          </form>
+        {:else}
+          {#if contract.first_due_date}<p>Primeiro vencimento do contrato em {contract.first_due_date.split('-').reverse().join('/')}.</p>{/if}
+          <button class="secondary" onclick={() => schedules[contract.id]={date:contract.first_due_date,account:contract.account_id}}>Configurar cronograma</button>
+        {/if}
+      {/if}
       {#if remaining>0}<form onsubmit={(e)=>{e.preventDefault();void pay(contract);}}>
         <label>Data do pagamento<input type="date" value={dates[contract.id] ?? today()} max={today()} required oninput={(e)=>dates[contract.id]=e.currentTarget.value} /></label>
         <button class="primary" disabled={busy}>Pagar parcela · {money(Math.min(remaining,contract.installment_cents))}</button>

@@ -8,6 +8,8 @@
   import CardStatement from './lib/CardStatement.svelte';
   import FuelForecast from './lib/FuelForecast.svelte';
   import Financings from './lib/Financings.svelte';
+  import CashForecast from './lib/CashForecast.svelte';
+  import PlanningAnalysis from './lib/PlanningAnalysis.svelte';
   import type {
     User,
     Account,
@@ -62,6 +64,9 @@
   let goalName = $state(''),
     goalAmount = $state(''),
     goalVisibility = $state('household');
+  let goalDeadline = $state('');
+  let goalPriority = $state<number | undefined>(0);
+  let goalPlanningId = $state(0), goalPlanningDeadline = $state(''), goalPlanningPriority = $state<number | undefined>(0);
   let contributionGoalId = $state<number | null>(null),
     contributionAmount = $state('');
   let overviewCard = $state(0);
@@ -72,11 +77,15 @@
       shared: sum.shared + row.shared_cents,
       due: sum.due + row.due_cents,
     }), { purchases: 0, shared: 0, due: 0 }));
-  type Card = { id: number; institution: string; name: string; last4?: string; active: boolean };
+  type Card = { id: number; institution: string; name: string; last4?: string; active: boolean; due_day: number; closing_day: number };
   const cardDetails = (card: Card) =>
     ({ mercado_pago: 'Mercado Pago', picpay: 'PicPay', nubank: 'Nubank' }[card.institution] ?? card.institution)
     + (card.last4 ? ' · final ' + card.last4 : '');
   let selectedCard = $state<Card | null>(null);
+  let cardDueDay = $state<number | undefined>(undefined), cardClosingDay = $state<number | undefined>(undefined);
+  let purchaseDescription = $state(''), purchaseTotal = $state(''), purchaseDate = $state('');
+  let purchaseParts = $state<number | undefined>(1), purchaseCategory = $state(0), purchaseKey = '';
+  let statementRevision = $state(0);
   let statementMonth = $state(localToday().slice(0,7));
   let cards = $state<Card[]>([]), cardInstitution = $state('picpay'), cardName = $state(''), cardLast4 = $state('');
   let settlementReceiverId = $state<number | null>(null),
@@ -103,6 +112,9 @@
   let splitMode = $state<'monthly_income_ratio' | 'equal' | 'custom'>(
     'monthly_income_ratio',
   );
+  let ruleFrequency = $state<Rule['frequency']>('monthly');
+  let ruleEndsOn = $state('');
+  let ruleAdjusted = $state(''), ruleAdjustFrom = $state('');
   let customShares = $state<Record<string, string>>({});
   let name = $state(''),
     currentPassword = $state(''),
@@ -114,7 +126,7 @@
     { id: 'transactions', name: 'Transações', icon: 'arrows' },
     { id: 'cards', name: 'Meus cartões', icon: 'wallet' },
     { id: 'accounts', name: 'Minhas contas', icon: 'wallet' },
-    { id: 'recurring', name: 'Despesas fixas', icon: 'repeat' },
+    { id: 'recurring', name: 'Recorrências', icon: 'repeat' },
     { id: 'household', name: 'Nossa casa', icon: 'home' },
     { id: 'planning', name: 'Metas e planejamento', icon: 'spark' },
     { id: 'fuel', name: 'Combustível', icon: 'fuel' },
@@ -400,6 +412,37 @@
       busy = false;
     }
   }
+  async function saveCardSchedule() {
+    if (!selectedCard || busy) return;
+    busy = true;
+    error = '';
+    try {
+      await api('/cards/' + selectedCard.id + '/schedule', 'PUT', {due_day: cardDueDay, closing_day: cardClosingDay});
+      notice = 'Calendário do cartão atualizado.';
+      await load();
+      statementRevision++;
+    } catch (e) { error = (e as Error).message; }
+    finally { busy = false; }
+  }
+  async function addCardPurchase() {
+    if (!selectedCard || busy) return;
+    busy = true;
+    error = '';
+    try {
+      if (!purchaseKey) purchaseKey = crypto.randomUUID();
+      await api('/cards/' + selectedCard.id + '/purchases', 'POST', {
+        description: purchaseDescription, date: purchaseDate || dateToday, total_cents: cents(purchaseTotal),
+        installments: purchaseParts, category_id: purchaseCategory,
+      }, purchaseKey);
+      purchaseDescription = purchaseTotal = '';
+      purchaseKey = '';
+      purchaseParts = 1;
+      notice = 'Compra registrada no calendário de faturas.';
+      statementRevision++;
+      await load();
+    } catch (e) { error = (e as Error).message; }
+    finally { busy = false; }
+  }
   async function createGoal() {
     busy = true;
     error = '';
@@ -408,10 +451,13 @@
         name: goalName,
         target_cents: cents(goalAmount),
         visibility: goalVisibility,
-        deadline: null,
+        deadline: goalDeadline || null,
+        priority: goalPriority ?? 0,
       });
       goalName = '';
       goalAmount = '';
+      goalDeadline = '';
+      goalPriority = 0;
       notice = 'Meta criada.';
       await load();
     } catch (e) {
@@ -419,6 +465,17 @@
     } finally {
       busy = false;
     }
+  }
+  async function saveGoalPlan(goal: Goal) {
+    busy = true;
+    error = '';
+    try {
+      await api('/goals/' + goal.id + '/plan', 'PUT', {deadline: goalPlanningDeadline || null, priority: goalPlanningPriority ?? 0});
+      goalPlanningId = 0;
+      notice = 'Prazo e prioridade atualizados.';
+      await load();
+    } catch (e) { error = (e as Error).message; }
+    finally { busy = false; }
   }
   async function addGoalContribution(goalId: number) {
     busy = true;
@@ -511,6 +568,9 @@
     status = 'paid';
     visibility = 'private';
     day = 10;
+    ruleFrequency = 'monthly';
+    ruleEndsOn = '';
+    ruleAdjusted = ruleAdjustFrom = '';
     splitMode = item?.mode ?? (sharingSummary?.status === 'ready' ? 'monthly_income_ratio' : 'equal');
     customShares = {};
     if (which === 'split' && sharingSummary) {
@@ -574,6 +634,11 @@
           category_id: Number(category),
           day: Number(day),
           starts_on: competence,
+          type: kind,
+          frequency: ruleFrequency,
+          ends_on: ruleEndsOn || '',
+          adjusted_cents: ruleAdjusted.trim() ? cents(ruleAdjusted) : 0,
+          adjusted_from: ruleAdjustFrom || '',
         });
       } else if (modal === 'split' && selected) {
         const custom = splitMode === 'custom' ? Object.fromEntries(
@@ -627,8 +692,8 @@
         { month },
       );
       notice = x.created
-        ? `${x.created} conta(s) gerada(s) para ${monthLabel(month)}.`
-        : 'As contas deste mês já estão geradas.';
+        ? `${x.created} lançamento(s) gerado(s) para ${monthLabel(month)}.`
+        : 'Nenhum novo lançamento recorrente para este mês.';
       await load();
     } catch (e) {
       error = (e as Error).message;
@@ -903,7 +968,7 @@
             </div>
           {#if page !== 'settings' && page !== 'cards' && page !== 'fuel' && page !== 'financings'}<button
               class="primary page-create"
-              aria-label={page === 'accounts' ? 'Nova conta' : page === 'recurring' ? 'Nova despesa fixa' : 'Novo lançamento'}
+              aria-label={page === 'accounts' ? 'Nova conta' : page === 'recurring' ? 'Nova recorrência' : 'Novo lançamento'}
               onclick={() =>
                 openModal(
                   page === 'accounts'
@@ -915,7 +980,7 @@
               ><Icon name="plus" size={18} />{page === 'accounts'
                 ? 'Nova conta'
                 : page === 'recurring'
-                  ? 'Nova despesa fixa'
+                  ? 'Nova recorrência'
                   : 'Novo lançamento'}</button
             >{/if}
         </div>{/if}
@@ -973,6 +1038,17 @@
         {#if loading && !dashboard}<div class="empty panel">
             Carregando suas finanças…
           </div>{/if}
+        {#if page === 'overview' && context === 'personal'}
+          <section class="panel forecast-entry" aria-labelledby="forecast-entry-title">
+            <div>
+              <h2 id="forecast-entry-title">Projeção de caixa</h2>
+              <p>Consulte seus compromissos e o saldo previsto para os próximos meses.</p>
+            </div>
+            <button class="secondary" type="button" onclick={() => navigate('planning')}>
+              <Icon name="chart" size={17} />Abrir projeção de caixa
+            </button>
+          </section>
+        {/if}
         {#if dashboard && (page === 'overview' || page === 'reports' || page === 'household')}
           {#if context === 'household' && sharingSummary}
             <section class="panel household-income-panel">
@@ -1745,8 +1821,30 @@
             </div>
           </section>{/if}
         {#if page === 'cards' && selectedCard}
-          {#if statementMonth}{#key selectedCard.id + ':' + statementMonth}
-            <CardStatement card={selectedCard.id} month={statementMonth} {accounts} csrf={user.csrf} {api} {money} onChanged={load} />
+          <details class="panel overview-invoices">
+            <summary>Fechamento e vencimento do cartão</summary>
+            <form class="inline-card-form" onsubmit={(event) => { event.preventDefault(); void saveCardSchedule(); }}>
+              <label>Dia do fechamento<input type="number" min="1" max="31" required bind:value={cardClosingDay} /></label>
+              <label>Dia do vencimento<input type="number" min="1" max="31" required bind:value={cardDueDay} /></label>
+              <button class="secondary" disabled={busy}>Salvar dias</button>
+            </form>
+          </details>
+          <details class="panel overview-invoices">
+            <summary>Registrar compra no cartão</summary>
+            <form class="inline-card-form" oninput={() => purchaseKey = ''} onsubmit={(event) => { event.preventDefault(); void addCardPurchase(); }}>
+              <label>Descrição<input bind:value={purchaseDescription} maxlength="180" required /></label>
+              <label>Valor total (R$)<input bind:value={purchaseTotal} inputmode="decimal" required /></label>
+              <label>Data da compra<input type="date" value={purchaseDate || dateToday} max={dateToday} onchange={(event) => purchaseDate = event.currentTarget.value} required /></label>
+              <label>Parcelas<input type="number" min="1" max="60" bind:value={purchaseParts} required /></label>
+              <label>Categoria<select bind:value={purchaseCategory}>
+                <option value={0}>Sem categoria</option>
+                {#each categories.filter(item => item.type === 'expense') as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
+              </select></label>
+              <button class="primary" disabled={busy}>Registrar compra</button>
+            </form>
+          </details>
+          {#if statementMonth}{#key selectedCard.id + ':' + statementMonth + ':' + statementRevision}
+            <CardStatement card={selectedCard.id} month={statementMonth} {accounts} {categories} csrf={user.csrf} {api} {money} onChanged={load} />
           {/key}{/if}
         {/if}
         {#if page === 'cards' && !selectedCard}
@@ -1756,7 +1854,7 @@
                 {@const totals = dashboard?.month === month && dashboard.context === 'personal'
                   ? dashboard.card_totals.find((total) => total.card_id === card.id)
                   : undefined}
-                <button class="panel card-tile" onclick={() => { statementMonth = month; selectedCard = card; }}>
+                <button class="panel card-tile" onclick={() => { statementMonth = month; cardDueDay = card.due_day || undefined; cardClosingDay = card.closing_day || undefined; selectedCard = card; }}>
                   <span class="card-tile-heading">
                     <span class="card-tile-icon"><Icon name="credit" size={23} /></span>
                     <span><strong>{card.name}</strong><small>{cardDetails(card)}</small></span>
@@ -1831,7 +1929,7 @@
             <div class="panel-heading">
               <div>
                 <h2>Sua rotina financeira</h2>
-                <p>Uma ocorrência por competência, mesmo ao gerar novamente.</p>
+                <p>Planeje entradas e saídas que se repetem todo mês ou todo ano.</p>
               </div>
               <button
                 class="secondary"
@@ -1839,42 +1937,46 @@
                 onclick={generate}
                 ><Icon name="repeat" size={16} />{busy
                   ? 'Gerando…'
-                  : 'Gerar contas do mês'}</button
+                  : 'Gerar lançamentos do mês'}</button
               >
             </div>
-            {#each rules as r}<div class="rule-row">
+            {#each rules as r (r.id)}<div class="rule-row">
                 <span class="date-tile"
-                  ><strong>{r.day}</strong><small>todo mês</small></span
+                  ><strong>{r.day}</strong><small>{r.frequency === 'annual' ? 'anual' : 'mensal'}</small></span
                 >
                 <div>
                   <strong>{r.description}</strong><small
-                    >Desde {monthLabel(r.starts_on)} · {accounts.find(
+                    >{r.type === 'income' ? 'Receita' : 'Despesa'} · Desde {monthLabel(r.starts_on)} · {accounts.find(
                       (a) => a.id === r.account_id,
-                    )?.name}</small
+                    )?.name}{r.ends_on ? ` · Até ${dateLabel(r.ends_on)}` : ''}</small
                   >
                 </div>
                 <span>{money(r.amount_cents)}<small>valor previsto</small></span
                 >
+                {#if r.adjusted_from}<small>{money(r.adjusted_cents)} a partir de {monthLabel(r.adjusted_from)}</small>{/if}
               </div>{:else}<div class="empty">
                 <Icon name="repeat" size={32} />
-                <h3>Menos coisas para lembrar</h3>
+                <h3>Nenhuma recorrência cadastrada</h3>
                 <p>
-                  Cadastre aluguel, energia, internet e outras despesas mensais.
+                  Cadastre salário, aluguel ou uma despesa anual, como seguro.
                 </p>
                 <button class="secondary" onclick={() => openModal('rule')}
-                  >Cadastrar despesa fixa</button
+                  >Cadastrar recorrência</button
                 >
               </div>{/each}
           </section>
           <div class="context-note recurring-note">
             <Icon name="info" size={18} /><span
-              >Em meses curtos, vencimentos nos dias 29–31 usam o último dia
-              válido. Confirme o valor real ao pagar a ocorrência em Transações.</span
+              >Em meses curtos, as ocorrências nos dias 29–31 usam o último dia
+              válido. Confirme o valor recebido ou pago em Transações.</span
             >
           </div>{/if}
         {#if page === 'fuel' && month}{#key month}<FuelForecast {month} {api} {money} />{/key}{/if}
-        {#if page === 'financings'}<Financings {api} {money} {cents} />{/if}
-        {#if page === 'planning'}<div class="planning-grid">
+        {#if page === 'financings'}<Financings {api} {money} {cents} {accounts} />{/if}
+        {#if page === 'planning'}
+          <CashForecast {api} {money} {cents} {dashboard} {hidden} {monthLabel} />
+          <PlanningAnalysis {api} {money} {cents} {monthLabel} {dateToday} {cards} {hidden} />
+          <div class="planning-grid">
             <section class="panel">
               <div class="panel-heading">
                 <div>
@@ -1911,6 +2013,8 @@
                     ></select
                   ></label
                 >
+                <label>Prazo (opcional)<input type="date" bind:value={goalDeadline} min={dateToday} /></label>
+                <label>Prioridade (0 a 10)<input type="number" min="0" max="10" bind:value={goalPriority} /></label>
                 <button class="primary" disabled={busy}
                   ><Icon name="plus" size={16} />Criar meta</button
                 >
@@ -1943,6 +2047,19 @@
                       : ''}</small
                   >
                   {#if goal.owner_id === user?.id}
+                    {#if goalPlanningId === goal.id}
+                      <form class="goal-contribution-form" onsubmit={(event) => { event.preventDefault(); void saveGoalPlan(goal); }}>
+                        <label>Prazo<input type="date" bind:value={goalPlanningDeadline} /></label>
+                        <label>Prioridade (0 a 10)<input type="number" min="0" max="10" bind:value={goalPlanningPriority} /></label>
+                        <button class="primary small-button" disabled={busy}>Salvar planejamento</button>
+                      </form>
+                    {:else}
+                      <button type="button" class="secondary small-button" onclick={() => {
+                        goalPlanningId = goal.id;
+                        goalPlanningDeadline = goal.deadline ?? '';
+                        goalPlanningPriority = goal.priority;
+                      }}>Editar prazo e prioridade</button>
+                    {/if}
                     {#if contributionGoalId === goal.id}
                       <form
                         class="goal-contribution-form"
@@ -2097,7 +2214,7 @@
               transaction: 'Novo lançamento',
               account: 'Nova conta',
               category: 'Nova categoria',
-              rule: 'Nova despesa fixa',
+              rule: 'Nova recorrência',
               pay: 'Confirmar pagamento',
               edit: 'Editar lançamento',
               cancel: 'Cancelar lançamento',
@@ -2186,7 +2303,7 @@
             </p>
           </div>{/if}
       {:else}
-        {#if modal === 'transaction' || modal === 'category'}<label
+        {#if modal === 'transaction' || modal === 'category' || modal === 'rule'}<label
             >Tipo<select
               bind:value={kind}
               onchange={() => {
@@ -2258,7 +2375,7 @@
             >{#if kind !== 'transfer'}<label
                 >Categoria<select bind:value={category} required
                   ><option value="" disabled>Selecione</option
-                  >{#each categories.filter((c) => c.type === (modal === 'rule' ? 'expense' : kind)) as c}<option
+                  >{#each categories.filter((c) => c.type === kind) as c}<option
                       value={String(c.id)}>{c.name}</option
                     >{/each}</select
                 ></label
@@ -2333,7 +2450,7 @@
           </p>{/if}
         {#if modal === 'rule'}<div class="form-row">
             <label
-              >Dia do vencimento<input
+              >{kind === 'income' ? 'Dia do recebimento' : 'Dia do vencimento'}<input
                 type="number"
                 bind:value={day}
                 min="1"
@@ -2350,9 +2467,24 @@
               /></label
             >
           </div>
+          <div class="form-row">
+            <label>Frequência
+              <select bind:value={ruleFrequency}>
+                <option value="monthly">Mensal</option>
+                <option value="annual">Anual</option>
+              </select>
+            </label>
+            <label>Data de término (opcional)
+              <input type="date" bind:value={ruleEndsOn} min={competence ? competence + '-01' : '2000-01-01'} max="2100-12-31" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>Novo valor após reajuste (R$, opcional)<input bind:value={ruleAdjusted} inputmode="decimal" /></label>
+            <label>Mês do reajuste<input type="month" bind:value={ruleAdjustFrom} min={competence} max="2100-12" /></label>
+          </div>
           <p class="form-hint">
-            Depois de salvar, use “Gerar contas do mês”. A recorrência não
-            registra pagamento automático.
+            A regra entra na projeção ao salvar. Use “Gerar lançamentos do mês” para criar as ocorrências pendentes.
+            {#if ruleFrequency === 'annual'}A ocorrência se repete no mês escolhido em “A partir de”.{/if}
           </p>{/if}
       {/if}
       <div class="modal-actions">

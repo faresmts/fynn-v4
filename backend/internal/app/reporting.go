@@ -1,6 +1,7 @@
 package app
 
 import (
+	"database/sql"
 	"net/http"
 	"sort"
 	"time"
@@ -49,6 +50,10 @@ func (a *App) householdBreakdown(u User, month string) ([]HouseholdExpense, []Co
 		return nil, nil, e
 	}
 	defer tx.Rollback()
+	return householdBreakdownAt(tx, u, month)
+}
+
+func householdBreakdownAt(tx *sql.Tx, u User, month string) ([]HouseholdExpense, []ContributorTotal, error) {
 	people, e := residents(tx, u, month)
 	if e != nil {
 		return nil, nil, e

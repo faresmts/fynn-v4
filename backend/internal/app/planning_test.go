@@ -1,0 +1,169 @@
+package app
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestPersonalCashForecastReconcilesCommitments(t *testing.T) {
+	f := setup(t)
+	_, err := f.db.Exec(`
+INSERT INTO recurring_rules(id,household_id,owner_id,account_id,category_id,description,amount_cents,day,starts_on)
+VALUES (1,1,1,1,5,'Energia',10000,31,'2026-01');
+INSERT INTO transactions(id,household_id,owner_id,type,description,amount_cents,expected_cents,account_id,
+ date,competence,due_date,status,visibility,recurring_rule_id,paid_date)
+VALUES
+ (1,1,1,'expense','Energia registrada',12000,10000,1,'2026-01-31','2026-01','2026-01-31','pending','private',1,NULL),
+ (2,1,1,'income','Salário',30001,30001,1,'2026-02-03','2026-02','2026-02-03','pending','private',NULL,NULL),
+ (3,1,1,'expense','Compra antiga vinculada',20000,20000,1,'2026-01-20','2026-01','2026-01-25','pending','private',NULL,NULL),
+ (4,1,1,'expense','Conta vencida',30001,30001,1,'2026-01-20','2026-01','2026-01-20','pending','private',NULL,NULL),
+ (5,1,2,'expense','Conta da outra pessoa',99999,99999,3,'2026-01-31','2026-01','2026-01-31','pending','private',NULL,NULL),
+ (6,1,1,'expense','Já paga',1111,1111,1,'2026-01-20','2026-01','2026-01-20','paid','private',NULL,'2026-01-20'),
+ (7,1,1,'income','Renda atrasada',40000,40000,1,'2026-01-20','2026-01','2026-01-20','pending','private',NULL,NULL);
+INSERT INTO cards(id,household_id,owner_id,institution,name) VALUES (1,1,1,'nubank','Principal'),(2,1,2,'nubank','Privado');
+INSERT INTO card_invoices(id,card_id,reference_month,due_date,total_cents,status) VALUES
+ (1,1,'2026-01','2026-01-31',20000,'open'), (2,1,'2026-02','2026-02-05',60000,'paid'),
+ (3,1,'2026-03','2026-03-05',60000,'open'), (4,2,'2026-01','2026-01-31',40000,'open');
+INSERT INTO card_installments(invoice_id,description,purchase_date,amount_cents,transaction_id) VALUES
+ (1,'Compra antiga','2026-01-20',20000,3), (2,'Compra liquidada','2026-01-25',60000,NULL),
+ (3,'Compra futura','2026-01-25',60000,NULL), (4,'Compra privada','2026-01-20',40000,NULL);
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asOf := time.Date(2026, 1, 25, 0, 0, 0, 0, time.UTC)
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	got, err := projectCash(tx, User{ID: 1, HouseholdID: 1}, asOf, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Opening != 98889 || got.Committed != 62001 || got.Available != 36888 ||
+		got.NextIncome != "2026-02-03" || got.DailyLimit == nil || *got.DailyLimit != 4098 {
+		t.Fatalf("unexpected opening and budget: %+v", got)
+	}
+	wantMonths := []projectedPeriod{
+		{Date: "2026-01", Income: 0, Expense: 62001, Balance: 36888},
+		{Date: "2026-02", Income: 30001, Expense: 10000, Balance: 56889},
+		{Date: "2026-03", Income: 0, Expense: 70000, Balance: -13111},
+	}
+	if len(got.Months) != len(wantMonths) {
+		t.Fatalf("months: %+v", got.Months)
+	}
+	for i, want := range wantMonths {
+		if got.Months[i] != want {
+			t.Errorf("month %d: got %+v, want %+v", i, got.Months[i], want)
+		}
+	}
+	if got.FirstNegative != "2026-03-05" || got.Minimum != -13111 || len(got.Days) != 66 {
+		t.Fatalf("risk or daily horizon: first negative = %q, minimum = %d, days = %d",
+			got.FirstNegative, got.Minimum, len(got.Days))
+	}
+	var februaryClamped bool
+	for _, event := range got.Events {
+		if event.Source == "recurring" && event.Due == "2026-02-28" {
+			februaryClamped = true
+		}
+	}
+	if !februaryClamped {
+		t.Fatal("the recurring rule due on day 31 should use the last day of February")
+	}
+	var count int
+	if err := tx.QueryRow("SELECT count(*) FROM transactions").Scan(&count); err != nil || count != 7 {
+		t.Fatalf("the forecast changed transactions: count = %d, err = %v", count, err)
+	}
+}
+
+func TestPlanningForecastRoute(t *testing.T) {
+	f := setup(t)
+	if w := f.request("GET", "/api/v1/planning/forecast?months=3", nil, ""); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := f.request("GET", "/api/v1/planning/forecast?months=24", nil, ""); w.Code != http.StatusBadRequest {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	f.cookie = nil
+	if w := f.request("GET", "/api/v1/planning/forecast", nil, ""); w.Code != http.StatusUnauthorized {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestScheduledIncomeAndAnnualExpensesInForecast(t *testing.T) {
+	f := setup(t)
+	const addRule = "/api/v1/recurring-rules"
+	var incomeCategory int64
+	if err := f.db.QueryRow("SELECT min(id) FROM categories WHERE type='income' AND household_id=1").Scan(&incomeCategory); err != nil {
+		t.Fatal(err)
+	}
+	salary := Rule{
+		Type: "income", Description: "Salário", Frequency: "monthly", Amount: 110000,
+		Day: 15, AccountID: 1, CategoryID: incomeCategory, StartsOn: "2026-01", EndsOn: "2026-02-15",
+	}
+	insurance := Rule{
+		Type: "expense", Description: "Seguro", Frequency: "annual", Amount: 80000,
+		Day: 31, AccountID: 1, CategoryID: 5, StartsOn: "2026-02", EndsOn: "2027-02-28",
+	}
+	for _, rule := range []Rule{salary, insurance} {
+		if w := f.request("POST", addRule, rule, ""); w.Code != http.StatusCreated {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	invalid := salary
+	invalid.EndsOn = "2026-01-14"
+	if w := f.request("POST", addRule, invalid, ""); w.Code != http.StatusBadRequest {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	invalid = salary
+	invalid.CategoryID = insurance.CategoryID
+	if w := f.request("POST", addRule, invalid, ""); w.Code != http.StatusBadRequest {
+		t.Fatal(w.Code, w.Body.String())
+	}
+
+	asOf := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	load := func() cashForecast {
+		t.Helper()
+		tx, err := f.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		forecast, err := projectCash(tx, User{ID: 1, HouseholdID: 1}, asOf, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return forecast
+	}
+	before := load()
+	if before.NextIncome != "2026-01-15" || len(before.Events) != 3 {
+		t.Fatalf("unexpected projected occurrences: %+v", before.Events)
+	}
+	if before.Months[0].Income != 110000 || before.Months[0].Expense != 0 ||
+		before.Months[1].Income != 110000 || before.Months[1].Expense != 80000 ||
+		before.Months[2].Income != 0 || before.Months[2].Expense != 0 {
+		t.Fatalf("unexpected monthly totals: %+v", before.Months)
+	}
+	for _, month := range []string{"2026-01", "2026-02", "2026-02", "2026-03", "2027-02", "2028-02"} {
+		if w := f.request("POST", addRule+"/generate", map[string]string{"month": month}, ""); w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	after := load()
+	if !slices.Equal(before.Months, after.Months) || len(after.Events) != len(before.Events) {
+		t.Fatalf("generated transactions altered totals: %+v, %+v", after.Months, after.Events)
+	}
+	for _, event := range after.Events {
+		if event.Source != "transaction" {
+			t.Fatalf("generated transaction did not replace projected event: %+v", event)
+		}
+	}
+	var incomes, expenses int
+	if err := f.db.QueryRow(`SELECT sum(type='income'),sum(type='expense') FROM transactions
+WHERE status='pending' AND recurring_rule_id IS NOT NULL`).Scan(&incomes, &expenses); err != nil || incomes != 2 || expenses != 2 {
+		t.Fatalf("generated transactions: %d incomes, %d expenses, err = %v", incomes, expenses, err)
+	}
+}

@@ -78,10 +78,18 @@ O teste automatizado verifica restauração local de snapshot em WAL. Criptograf
 
 ## Releases e rollback
 
-Executar testes e backup verificado antes de migrar. Guardar release anterior e checksum. O esquema atual é versão 1, criado atomicamente ao iniciar; versões desconhecidas maiores são recusadas. Downgrade de binário não desfaz migrações. Em futuras mudanças incompatíveis, avaliar dados posteriores antes de restaurar cópia em manutenção.
+Executar testes e backup verificado antes de migrar. Guardar release anterior e checksum. O esquema atual é a versão 13. As migrações são aplicadas em transações ao iniciar. Downgrade de binário não desfaz migrações. Em futuras mudanças incompatíveis, avaliar dados posteriores antes de restaurar cópia em manutenção.
 
 ## Referências de implementação
 
 - [Svelte — documentação](https://svelte.dev/docs/svelte/overview)
 - [Driver SQLite modernc](https://pkg.go.dev/modernc.org/sqlite)
 - [Argon2 em Go](https://pkg.go.dev/golang.org/x/crypto/argon2)
+
+## Integrações opcionais de planejamento
+
+**PDF.** Instale o utilitário `pdftotext` do Poppler no ambiente do servidor para habilitar a extração de PDFs textuais. A revisão continua no Fynn. Para faturas digitalizadas ou leiautes fora do formato suportado, use a exportação CSV da instituição.
+
+**Assistente local.** Opcionalmente, defina `MF_OLLAMA_MODEL` com o nome de um modelo instalado no Ollama. O processo precisa estar disponível em `127.0.0.1:11434`. O modelo ajuda a identificar a intenção da pergunta. A aplicação calcula os valores e gera a resposta. [API de chat do Ollama](https://docs.ollama.com/api/chat)
+
+**Telegram.** Configure `MF_TELEGRAM_WEBHOOK_SECRET` (24 a 256 caracteres aceitos pelo Telegram), `MF_TELEGRAM_CHAT_ID` (ID do chat privado) e `MF_TELEGRAM_OWNER_EMAIL` (conta proprietária no Fynn). Registre o webhook HTTPS em `/api/v1/integrations/telegram` com o mesmo `secret_token` e o tipo de atualização `message`. A rota responde a `/saldo`, `/compromissos`, `/risco` e `/metas` somente para o chat privado vinculado. Esses comandos enviam números financeiros desse proprietário ao Telegram. A integração fica desativada na demonstração. [Documentação do webhook do Telegram](https://core.telegram.org/bots/api#setwebhook)
