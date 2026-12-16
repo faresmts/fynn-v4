@@ -81,15 +81,20 @@
 <section class="panel forecast">
   <div class="panel-heading">
     <h2>Projeção de caixa pessoal</h2>
-    <label>Horizonte
-      <select bind:value={horizon}>
-        <option value={3}>3 meses</option>
-        <option value={6}>6 meses</option>
-        <option value={12}>12 meses</option>
-      </select>
-    </label>
+    <div class="forecast-controls">
+      <label>Horizonte
+        <select bind:value={horizon}>
+          <option value={3}>3 meses</option>
+          <option value={6}>6 meses</option>
+          <option value={12}>12 meses</option>
+        </select>
+      </label>
+      <label class="estimate-toggle">
+        <input type="checkbox" bind:checked={estimates} />
+        <span>Incluir estimativas por categoria</span>
+      </label>
+    </div>
   </div>
-  <label class="check"><input type="checkbox" bind:checked={estimates} /> Incluir estimativas por categoria</label>
   {#if error}
     <p role="alert">{error}</p>
     <button type="button" onclick={() => retry++}>Tentar novamente</button>
@@ -244,8 +249,15 @@
   caption { text-align: left; font-weight: 600; padding-block: 12px; }
   .calendar { margin-top: 20px; }
   .calendar label { display: inline-grid; }
-  .check { display: flex; align-items: center; }
-  .check input { width: auto; }
+  .forecast-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 20px; }
+  .estimate-toggle {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    min-height: 40px;
+    cursor: pointer;
+  }
+  .estimate-toggle input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
   .provision { display: flex; justify-content: space-between; gap: 12px; margin-block: 12px; }
   .provision-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; align-items: end; }
   ul { padding: 0; list-style: none; }
