@@ -19,6 +19,7 @@ Autenticação: cookie `mf_session` HttpOnly, SameSite Strict, Secure sob origem
 | GET | `/dashboard?month=2026-11&context=personal` | Totais, mês anterior, seis meses, categorias, saldos, recentes e próximos |
 | GET / POST | `/recurring-rules` | Regras próprias / cria `{description,amount_cents,day,account_id,category_id,starts_on,type,frequency,ends_on}` |
 | POST | `/recurring-rules/generate` | `{month}` → `{created}`. Gera receitas e despesas pendentes, uma por regra e competência. |
+| DELETE | `/recurring-rules/{id}` | Desativa uma regra própria, preservando todos os lançamentos gerados. Retorna `{id}`. |
 | PATCH | `/settings` | `{name,current_password?,new_password?}` → `{ok,login_required}` |
 
 Exemplo de criação pendente:

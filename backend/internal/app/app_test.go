@@ -297,3 +297,42 @@ func TestPersonalRentShares(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteRecurrencePreservesGeneratedTransactions(t *testing.T) {
+	f := setup(t)
+	const rules = "/api/v1/recurring-rules"
+	body := Rule{Description: "Internet", Amount: 28000, Day: 10, AccountID: 1, CategoryID: 5, StartsOn: "2026-01"}
+	w := f.request("POST", rules, body, "")
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &created) != nil || created.ID < 1 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w = f.request("POST", rules+"/generate", map[string]string{"month": "2026-01"}, ""); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	path := rules + "/" + itoa(created.ID)
+	f.login("marina@test.local", "other-test-password")
+	if w = f.request("DELETE", path, nil, ""); w.Code != http.StatusNotFound {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	f.login("alex@test.local", "strong-test-password")
+	for i := 0; i < 2; i++ {
+		if w = f.request("DELETE", path, nil, ""); w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if w = f.request("GET", rules, nil, ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w = f.request("POST", rules+"/generate", map[string]string{"month": "2026-02"}, ""); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var count int
+	var competence string
+	err := f.db.QueryRow("SELECT count(*),coalesce(max(competence),'') FROM transactions WHERE recurring_rule_id=?", created.ID).Scan(&count, &competence)
+	if err != nil || count != 1 || competence != "2026-01" {
+		t.Fatalf("recurring transactions: count=%d, month=%s, err=%v", count, competence, err)
+	}
+}

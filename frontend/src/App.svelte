@@ -682,6 +682,22 @@
       busy = false;
     }
   }
+  async function deleteRule(rule: Rule) {
+    if (busy || !window.confirm(`Excluir “${rule.description}”? Os lançamentos que já foram gerados continuam em Transações.`)) return;
+    busy = true;
+    error = '';
+    notice = '';
+    try {
+      await api('/recurring-rules/' + rule.id, 'DELETE');
+      rules = rules.filter((item) => item.id !== rule.id);
+      notice = 'Recorrência excluída.';
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
   async function generate() {
     busy = true;
     error = '';
@@ -1944,16 +1960,22 @@
                 <span class="date-tile"
                   ><strong>{r.day}</strong><small>{r.frequency === 'annual' ? 'anual' : 'mensal'}</small></span
                 >
-                <div>
+                <div class="rule-description">
                   <strong>{r.description}</strong><small
                     >{r.type === 'income' ? 'Receita' : 'Despesa'} · Desde {monthLabel(r.starts_on)} · {accounts.find(
                       (a) => a.id === r.account_id,
                     )?.name}{r.ends_on ? ` · Até ${dateLabel(r.ends_on)}` : ''}</small
                   >
                 </div>
-                <span>{money(r.amount_cents)}<small>valor previsto</small></span
-                >
-                {#if r.adjusted_from}<small>{money(r.adjusted_cents)} a partir de {monthLabel(r.adjusted_from)}</small>{/if}
+                <div class="rule-actions">
+                  <span>{money(r.amount_cents)}<small>valor previsto</small>
+                    {#if r.adjusted_from}<small>{money(r.adjusted_cents)} a partir de {monthLabel(r.adjusted_from)}</small>{/if}
+                  </span>
+                  <button class="secondary small-button" type="button" disabled={busy}
+                    aria-label={`Excluir recorrência ${r.description}`} onclick={() => deleteRule(r)}>
+                    <Icon name="trash" size={15} />Excluir
+                  </button>
+                </div>
               </div>{:else}<div class="empty">
                 <Icon name="repeat" size={32} />
                 <h3>Nenhuma recorrência cadastrada</h3>

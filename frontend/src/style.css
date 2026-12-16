@@ -1300,18 +1300,28 @@ input[type='file'] { padding:10px; }
 }
 .rule-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 17px;
   padding: 18px 0;
   border-top: 1px solid var(--line);
 }
-.rule-row > div {
-  flex: 1;
+.rule-description {
+  flex: 1 1 130px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .rule-row small {
   margin-top: 5px;
 }
-.rule-row > span:last-child {
+.rule-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-left: auto;
+}
+.rule-actions > span {
   text-align: right;
 }
 .settings-grid {

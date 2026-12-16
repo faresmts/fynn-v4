@@ -1,8 +1,10 @@
 package app
 
 import (
+	"database/sql"
 	"meu-financeiro/internal/domain"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -123,6 +125,27 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.HouseholdID, u.ID, x.AccountID, x.Category
 	}
 	reply(w, 201, map[string]int64{"id": id})
 }
+
+func (a *App) deleteRule(w http.ResponseWriter, r *http.Request, u User) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		fail(w, 404, "Recorrência não encontrada.")
+		return
+	}
+	var deletedID int64
+	err = a.DB.QueryRowContext(r.Context(), `UPDATE recurring_rules SET active=0
+WHERE id=? AND owner_id=? AND household_id=? RETURNING id`, id, u.ID, u.HouseholdID).Scan(&deletedID)
+	if err == sql.ErrNoRows {
+		fail(w, 404, "Recorrência não encontrada.")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "Não foi possível excluir a recorrência.")
+		return
+	}
+	reply(w, 200, map[string]int64{"id": deletedID})
+}
+
 func (a *App) generateRules(w http.ResponseWriter, r *http.Request, u User) {
 	var input struct {
 		Month string `json:"month"`
