@@ -20,7 +20,8 @@
   let provisionError = $state('');
   let saving = $state(false);
   let provisionID = $state(0), name = $state(''), target = $state(''), reserved = $state('0'), due = $state(''), linked = $state(0);
-  const sourceLabels = { transaction: 'Lançamento', recurring: 'Recorrência', invoice: 'Fatura', financing: 'Financiamento', provision: 'Provisão', estimate: 'Estimativa de categoria' };
+  const sourceLabels = { transaction: 'Lançamento', recurring: 'Recorrência', invoice: 'Fatura', financing: 'Financiamento', provision: 'Provisão', estimate: 'Estimativa de categoria', invoice_estimate: 'Complemento estimado da fatura' };
+  const cardAverage = $derived(forecast?.card_averages?.reduce((total, card) => total + card.monthly_cents, 0) ?? 0);
   const dateLabel = (date: string) => date.split('-').reverse().join('/');
   const events = $derived(forecast?.events.filter(event =>
     (event.cash_date ?? forecast?.as_of)?.slice(0, 7) === selectedMonth
@@ -105,7 +106,7 @@
     {/if}
     <dl class="figures">
       <div><dt>Saldo atual</dt><dd>{money(forecast.opening_cents)}</dd></div>
-      <div><dt>Compromissos até {dateLabel(forecast.budget_through)}</dt><dd>{money(forecast.committed_cents)}</dd></div>
+      <div><dt>Saídas previstas até {dateLabel(forecast.budget_through)}</dt><dd>{money(forecast.committed_cents)}</dd></div>
       <div><dt>Reservas além dos compromissos</dt><dd>{money(forecast.reserved_cents)}</dd></div>
       <div><dt>Saldo livre até {dateLabel(forecast.budget_through)}</dt><dd>{money(forecast.available_cents)}</dd></div>
       {#if forecast.daily_limit_cents !== null}
@@ -115,6 +116,17 @@
         <div><dt>Saldo projetado em 90 dias</dt><dd>{money(forecast.health.ninety_day_balance_cents)}</dd></div>
       {/if}
     </dl>
+    {#if forecast.card_averages?.length}
+      <details>
+        <summary>Média mensal das faturas · {money(cardAverage)}</summary>
+        <p>A projeção usa até três faturas fechadas por cartão e completa somente a parte da média que ainda não aparece nas faturas futuras.</p>
+        <ul>
+          {#each forecast.card_averages as card (card.card_id)}
+            <li><span>{card.name}<small>{card.sample_months} {card.sample_months === 1 ? 'fatura usada' : 'faturas usadas'}</small></span><strong>{money(card.monthly_cents)}</strong></li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
     <details>
       <summary>Indicadores para o próximo mês</summary>
       <dl class="figures">

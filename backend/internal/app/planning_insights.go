@@ -31,7 +31,7 @@ type observedMonth struct {
 	cost map[int64]int64
 }
 
-func categoryHistory(tx *sql.Tx, u User, start, end string) (map[string]observedMonth, map[int64]string, error) {
+func categoryHistory(tx *sql.Tx, u User, start, end string, includeCards bool) (map[string]observedMonth, map[int64]string, error) {
 	rows, err := tx.Query(`
 SELECT t.competence,CASE WHEN t.type='income' THEN 0 ELSE coalesce(t.category_id,0) END,coalesce(c.name,''),t.amount_cents
 FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
@@ -41,9 +41,9 @@ UNION ALL
 SELECT i.reference_month,coalesce(l.category_id,0),coalesce(c.name,''),l.amount_cents
 FROM card_installments l JOIN card_invoices i ON i.id=l.invoice_id JOIN cards card ON card.id=i.card_id
 LEFT JOIN categories c ON c.id=l.category_id LEFT JOIN transactions t ON t.id=l.transaction_id
-WHERE card.owner_id=? AND card.household_id=? AND i.reference_month BETWEEN ? AND ?
+WHERE ? AND card.owner_id=? AND card.household_id=? AND i.reference_month BETWEEN ? AND ?
 AND i.status!='cancelled' AND (i.status='paid' AND coalesce(t.status,'pending')!='cancelled' OR t.status='paid')`,
-		u.ID, u.HouseholdID, start, end, u.ID, u.HouseholdID, start, end)
+		u.ID, u.HouseholdID, start, end, includeCards, u.ID, u.HouseholdID, start, end)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,13 +120,13 @@ func estimateCategory(values []int64) (string, int64, int64) {
 	return bestModel, statistics(bestModel, values), bestError / int64(len(values)-start)
 }
 
-func categoryForecast(tx *sql.Tx, u User, base time.Time, month string) (categorySnapshot, error) {
+func categoryForecast(tx *sql.Tx, u User, base time.Time, month string, includeCards bool) (categorySnapshot, error) {
 	out := categorySnapshot{Month: month, AsOf: base.Format(planningDate), Categories: []categoryEstimate{}}
 	current := base.AddDate(0, 0, 1-base.Day())
 	target, _ := time.Parse("2006-01", month)
 	cutoff := minMonth(current, target)
 	start := cutoff.AddDate(0, -30, 0)
-	history, names, err := categoryHistory(tx, u, start.Format("2006-01"), month)
+	history, names, err := categoryHistory(tx, u, start.Format("2006-01"), month, includeCards)
 	if err != nil {
 		return out, err
 	}
@@ -189,7 +189,7 @@ func (a *App) planningInsights(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	defer tx.Rollback()
-	current, err := categoryForecast(tx, u, base, month)
+	current, err := categoryForecast(tx, u, base, month, true)
 	if err != nil {
 		fail(w, 500, "Não foi possível calcular as estimativas.")
 		return
@@ -252,10 +252,10 @@ type estimateBucket struct {
 	category int64
 }
 
-func residualEstimates(tx *sql.Tx, u User, base, end time.Time, events []plannedEvent) ([]plannedEvent, error) {
+func residualEstimates(tx *sql.Tx, u User, base, end time.Time, events []plannedEvent, includeCards bool) ([]plannedEvent, error) {
 	start := base.AddDate(0, 0, 1-base.Day())
 	current := start.Format("2006-01")
-	history, err := categoryForecast(tx, u, base, current)
+	history, err := categoryForecast(tx, u, base, current, includeCards)
 	if err != nil {
 		return nil, err
 	}
@@ -269,9 +269,9 @@ func residualEstimates(tx *sql.Tx, u User, base, end time.Time, events []planned
 SELECT i.reference_month,l.category_id,sum(l.amount_cents) FROM card_installments l
 JOIN card_invoices i ON i.id=l.invoice_id JOIN cards c ON c.id=i.card_id
 LEFT JOIN transactions t ON t.id=l.transaction_id
-WHERE c.owner_id=? AND c.household_id=? AND i.status='open' AND i.reference_month BETWEEN ? AND ?
+WHERE ? AND c.owner_id=? AND c.household_id=? AND i.status='open' AND i.reference_month BETWEEN ? AND ?
 AND l.category_id IS NOT NULL AND coalesce(t.status,'pending')='pending' GROUP BY 1,2`,
-		u.ID, u.HouseholdID, current, end.Format("2006-01"))
+		includeCards, u.ID, u.HouseholdID, current, end.Format("2006-01"))
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +338,7 @@ func assessForecast(forecast cashForecast, asOf time.Time) forecastHealth {
 	health.NextMonthIncome = next.Income
 	health.NextMonthCost = next.Expense
 	for _, event := range forecast.Events {
-		if event.Kind == "expense" && event.Source != "estimate" && len(event.CashDate) >= 7 && event.CashDate[:7] == next.Date {
+		if event.Kind == "expense" && event.Source != "estimate" && event.Source != "invoice_estimate" && len(event.CashDate) >= 7 && event.CashDate[:7] == next.Date {
 			health.MonthlyFloor += event.Amount
 		}
 	}

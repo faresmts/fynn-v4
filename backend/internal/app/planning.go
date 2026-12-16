@@ -34,26 +34,27 @@ type projectedPeriod struct {
 }
 
 type cashForecast struct {
-	AsOf                string            `json:"as_of"`
-	Opening             int64             `json:"opening_cents"`
-	Minimum             int64             `json:"minimum_cents"`
-	FirstNegative       string            `json:"first_negative_date,omitempty"`
-	NextIncome          string            `json:"next_income_date,omitempty"`
-	BudgetThrough       string            `json:"budget_through"`
-	Committed           int64             `json:"committed_cents"`
-	Reserved            int64             `json:"reserved_cents"`
-	Available           int64             `json:"available_cents"`
-	DailyLimit          *int64            `json:"daily_limit_cents"`
-	MonthToDate         projectedPeriod   `json:"month_to_date"`
-	Days                []projectedPeriod `json:"days"`
-	Months              []projectedPeriod `json:"months"`
-	Events              []plannedEvent    `json:"events"`
-	ProvisionExpenses   []plannedEvent    `json:"provision_expenses"`
-	SharedIncomeMissing bool              `json:"shared_income_missing"`
-	Provisions          []provision       `json:"provisions"`
-	GoalPlans           []plannedGoal     `json:"goal_plans"`
-	Health              forecastHealth    `json:"health"`
-	Unscheduled         []string          `json:"unscheduled_financings"`
+	AsOf                string                `json:"as_of"`
+	Opening             int64                 `json:"opening_cents"`
+	Minimum             int64                 `json:"minimum_cents"`
+	FirstNegative       string                `json:"first_negative_date,omitempty"`
+	NextIncome          string                `json:"next_income_date,omitempty"`
+	BudgetThrough       string                `json:"budget_through"`
+	Committed           int64                 `json:"committed_cents"`
+	Reserved            int64                 `json:"reserved_cents"`
+	Available           int64                 `json:"available_cents"`
+	DailyLimit          *int64                `json:"daily_limit_cents"`
+	MonthToDate         projectedPeriod       `json:"month_to_date"`
+	Days                []projectedPeriod     `json:"days"`
+	Months              []projectedPeriod     `json:"months"`
+	Events              []plannedEvent        `json:"events"`
+	ProvisionExpenses   []plannedEvent        `json:"provision_expenses"`
+	SharedIncomeMissing bool                  `json:"shared_income_missing"`
+	Provisions          []provision           `json:"provisions"`
+	GoalPlans           []plannedGoal         `json:"goal_plans"`
+	CardAverages        []cardSpendingAverage `json:"card_averages"`
+	Health              forecastHealth        `json:"health"`
+	Unscheduled         []string              `json:"unscheduled_financings"`
 }
 
 func (a *App) planningForecast(w http.ResponseWriter, r *http.Request, u User) {
@@ -143,8 +144,13 @@ func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, us
 	if err != nil {
 		return cashForecast{}, err
 	}
+	cardEstimates, cardAverages, err := projectCardSpending(tx, u, asOf, startMonth, end)
+	if err != nil {
+		return cashForecast{}, err
+	}
+	events = append(events, cardEstimates...)
 	if useEstimates {
-		estimates, err := residualEstimates(tx, u, asOf, end, events)
+		estimates, err := residualEstimates(tx, u, asOf, end, events, len(cardAverages) == 0)
 		if err != nil {
 			return cashForecast{}, err
 		}
@@ -157,6 +163,7 @@ func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, us
 	result := calculateCash(opening, events, reserves, asOf, from, end)
 	result.ProvisionExpenses = provisionExpenses
 	result.SharedIncomeMissing = missingIncome
+	result.CardAverages = cardAverages
 	result.MonthToDate, err = realizedCashMonth(tx, u, startMonth, asOf, opening)
 	if err != nil {
 		return cashForecast{}, err

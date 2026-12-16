@@ -162,7 +162,7 @@ export type CashForecast = {
   days: ProjectedPeriod[];
   months: ProjectedPeriod[];
   events: {
-    source: 'transaction' | 'recurring' | 'invoice' | 'financing' | 'provision' | 'estimate';
+    source: 'transaction' | 'recurring' | 'invoice' | 'financing' | 'provision' | 'estimate' | 'invoice_estimate';
     source_id: number;
     kind: 'income' | 'expense';
     description: string;
@@ -172,6 +172,7 @@ export type CashForecast = {
     full_amount_cents?: number;
   }[];
   shared_income_missing: boolean;
+  card_averages: { card_id: number; name: string; monthly_cents: number; sample_months: number }[];
   provision_expenses: { source_id: number; description: string; due_date: string }[];
   provisions: Provision[];
   goal_plans: PlannedGoal[];

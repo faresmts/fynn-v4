@@ -292,3 +292,62 @@ VALUES (1,1,?,600000,1),(1,2,?,300000,1)`, current, current); err != nil {
 		t.Fatalf("private costs were visible: %+v, err=%v", costs, err)
 	}
 }
+
+func TestForecastAddsOnlyUncoveredCardAverage(t *testing.T) {
+	f := setup(t)
+	_, err := f.db.Exec(`
+INSERT INTO cards(id,household_id,owner_id,institution,name,due_day) VALUES
+(1,1,1,'nubank','Cartão A',10),(2,1,1,'picpay','Cartão B',20),(3,1,2,'nubank','Outro titular',10);
+INSERT INTO card_invoices(id,card_id,reference_month,due_date,total_cents,status) VALUES
+(1,1,'2026-08','2026-08-10',900000,'paid'),
+(2,1,'2026-09','2026-09-10',900000,'paid'),
+(3,1,'2026-10','2026-10-10',290000,'paid'),
+(4,1,'2026-11','2026-11-10',310000,'paid'),
+(5,1,'2026-12','2026-12-10',300000,'paid'),
+(6,2,'2026-11','2026-11-20',100000,'paid'),
+(7,2,'2026-12','2026-12-20',200000,'open'),
+(8,1,'2027-01','2027-01-10',200000,'open'),
+(9,2,'2027-01','2027-01-20',100000,'open'),
+(10,1,'2027-02','2027-02-10',200000,'paid'),
+(11,3,'2026-11','2026-11-10',900000,'paid');
+INSERT INTO card_installments(invoice_id,description,purchase_date,amount_cents,category_id)
+SELECT id,'Compra',reference_month||'-01',total_cents,5 FROM card_invoices;
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	asOf := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	for _, useEstimates := range []bool{false, true} {
+		forecast, err := projectCashWithEstimates(tx, User{ID: 1, HouseholdID: 1}, asOf, 3, useEstimates, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAverages := []cardSpendingAverage{
+			{CardID: 1, Name: "Cartão A", Monthly: 300000, Months: 3},
+			{CardID: 2, Name: "Cartão B", Monthly: 100000, Months: 1},
+		}
+		if !slices.Equal(forecast.CardAverages, wantAverages) {
+			t.Fatalf("card history: got %+v, want %+v", forecast.CardAverages, wantAverages)
+		}
+		if forecast.Months[0].Expense != 400000 || forecast.Months[1].Expense != 100000 || forecast.Health.MonthlyFloor != 300000 {
+			t.Fatalf("card exposure: months=%+v, known=%d", forecast.Months, forecast.Health.MonthlyFloor)
+		}
+		var estimated int
+		for _, event := range forecast.Events {
+			if event.Source == "invoice_estimate" {
+				estimated++
+				if event.Amount != 100000 || (event.Due != "2027-01-10" && event.Due != "2027-02-20") {
+					t.Fatalf("unexpected card estimate %+v", event)
+				}
+			}
+		}
+		if estimated != 2 {
+			t.Fatalf("expected two residual estimates, got %d", estimated)
+		}
+	}
+}
