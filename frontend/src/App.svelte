@@ -1178,7 +1178,11 @@
                       />
                     </div>
                     <div class="contributor-main">
-                      <strong>{expense.description}</strong><small
+                      <div class="household-expense-heading">
+                        <strong>{expense.description}</strong>
+                        {#if expense.shared_by}<span class="subtle-pill household-expense-sender">Compartilhado por {expense.shared_by}</span>{/if}
+                      </div>
+                      <small
                         >{expense.category} · {expense.status === 'paid'
                           ? 'Pago'
                           : `Vence ${dateLabel(expense.due_date)}`}</small

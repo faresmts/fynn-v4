@@ -64,6 +64,7 @@ export type Dashboard = {
   }[];
   household_expenses: {
     source: 'transaction' | 'invoice';
+    shared_by: string;
     mode: 'monthly_income_ratio' | 'equal' | 'custom' | 'needs_income';
     version: number;
     shares: Record<string,number>;

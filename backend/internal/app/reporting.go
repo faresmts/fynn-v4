@@ -36,6 +36,7 @@ type HouseholdExpense struct {
 	Mode             string          `json:"mode"`
 	Shares           map[int64]int64 `json:"shares"`
 	OwnerID          int64           `json:"-"`
+	SharedBy         string          `json:"shared_by"`
 	ID               int64           `json:"id"`
 	Description      string          `json:"description"`
 	Category         string          `json:"category"`
@@ -59,9 +60,10 @@ func householdBreakdownAt(tx *sql.Tx, u User, month string) ([]HouseholdExpense,
 	if e != nil {
 		return nil, nil, e
 	}
-	rows, e := tx.Query(`SELECT h.source,h.id,h.version,h.owner_id,h.description,h.category,h.amount_cents,h.status,h.due_date,
+	rows, e := tx.Query(`SELECT h.source,h.id,h.version,h.owner_id,owner.name,h.description,h.category,h.amount_cents,h.status,h.due_date,
  coalesce(s.participant_id,0),coalesce(s.share_cents,0),coalesce(r.shared=1 AND t.status='pending',0),coalesce(s.basis,'')
- FROM household_costs h LEFT JOIN household_cost_shares s ON s.source=h.source AND s.id=h.id
+ FROM household_costs h JOIN users owner ON owner.id=h.owner_id AND owner.household_id=h.household_id
+ LEFT JOIN household_cost_shares s ON s.source=h.source AND s.id=h.id
  LEFT JOIN transactions t ON h.source='transaction' AND t.id=h.id
  LEFT JOIN recurring_rules r ON r.id=t.recurring_rule_id
  WHERE h.household_id=? AND h.competence=? ORDER BY h.date DESC,h.source,h.id,s.participant_id`, u.HouseholdID, month)
@@ -73,7 +75,7 @@ func householdBreakdownAt(tx *sql.Tx, u User, month string) ([]HouseholdExpense,
 	for rows.Next() {
 		var x HouseholdExpense
 		var uid, cents int64
-		if e = rows.Scan(&x.Source, &x.ID, &x.Version, &x.OwnerID, &x.Description, &x.Category, &x.AmountCents, &x.Status, &x.DueDate, &uid, &cents, &x.SharedRecurrence, &x.Mode); e != nil {
+		if e = rows.Scan(&x.Source, &x.ID, &x.Version, &x.OwnerID, &x.SharedBy, &x.Description, &x.Category, &x.AmountCents, &x.Status, &x.DueDate, &uid, &cents, &x.SharedRecurrence, &x.Mode); e != nil {
 			return nil, nil, e
 		}
 		if len(costs) == 0 || costs[len(costs)-1].Source != x.Source || costs[len(costs)-1].ID != x.ID {

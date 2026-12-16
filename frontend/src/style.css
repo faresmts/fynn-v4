@@ -1012,6 +1012,18 @@ footer .green-dot {
   padding: 13px 0;
   border-top: 1px solid var(--line);
 }
+.household-expense-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.household-expense-heading .household-expense-sender {
+  font-size: 11px;
+  padding: 2px 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .household-expense-row .amount {
   margin-left: auto;
 }
