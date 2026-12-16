@@ -59,13 +59,13 @@ Em `/recurring-rules`, `type` aceita `expense` ou `income` e `frequency` aceita 
 
 ## Projeção de caixa pessoal
 
-`GET /api/v1/planning/forecast?months=12` exige sessão e aceita `3`, `6` ou `12` meses, contando o mês corrente. Sem parâmetro, projeta 12 meses. A projeção começa na data-base (`as_of`) e termina no último dia do último mês. A consulta usa as contas e os compromissos do usuário autenticado.
+`GET /api/v1/planning/forecast?months=12` exige sessão e aceita `3`, `6` ou `12` meses, contando o mês corrente. Sem parâmetro, projeta 12 meses. A data-base (`as_of`) fecha o realizado do mês atual. A projeção parte do saldo atual no primeiro dia do mês seguinte e termina no último dia do horizonte. A consulta usa as contas e os compromissos do usuário autenticado.
 
 - `opening_cents` é o saldo atual das contas. `minimum_cents` considera esse saldo e os fechamentos diários. `first_negative_date` aparece se algum desses saldos for negativo.
 - `month_to_date` retorna entradas recebidas e saídas pagas nas contas pessoais desde o primeiro dia do mês até a data-base, além do saldo atual. Transferências entre as contas incluídas se anulam. O pagamento de fatura entra quando sai da conta.
-- `days` e `months` retornam `date` (`AAAA-MM-DD` ou `AAAA-MM`), `income_cents`, `expense_cents` e `balance_cents`. O primeiro mês contém os movimentos projetados a partir da data-base.
-- `events` contém `source` (`transaction`, `recurring` ou `invoice`), `source_id`, `kind`, `description`, `due_date`, `cash_date` e `amount_cents`. Despesas vencidas entram no caixa no dia da consulta. Receitas vencidas aparecem sem `cash_date` até que haja uma data válida.
-- `budget_through` é a data da próxima renda pendente dentro do horizonte ou o último dia do mês atual. `committed_cents` soma as saídas até essa data, inclusive. `available_cents` subtrai os compromissos do saldo atual. `daily_limit_cents` divide o valor positivo pelos dias até a próxima renda futura e retorna `null` quando o cálculo não se aplica.
+- `days` e `months` retornam `date` (`AAAA-MM-DD` ou `AAAA-MM`), `income_cents`, `expense_cents` e `balance_cents`. Ambas as séries contêm apenas meses futuros. Pendências vencidas no mês atual ou em meses anteriores ficam fora da projeção.
+- `events` contém `source` (`transaction`, `recurring` ou `invoice`), `source_id`, `kind`, `description`, `due_date`, `cash_date` e `amount_cents`. Apenas eventos com vencimento em meses futuros entram no calendário da projeção. `provision_expenses` lista as despesas pendentes que podem ser vinculadas a uma provisão.
+- `budget_through` é a data da próxima renda pendente dentro do horizonte ou o último dia do primeiro mês projetado. `committed_cents` soma as saídas até essa data, inclusive. `available_cents` subtrai os compromissos do saldo atual. `daily_limit_cents` divide o valor positivo pelos dias até a próxima renda futura e retorna `null` quando o cálculo não se aplica.
 
 ### Complementos do planejamento
 

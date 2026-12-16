@@ -58,7 +58,7 @@ func (a *App) simulateCash(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	defer tx.Rollback()
-	baseline, err := projectCashWithEstimates(tx, u, asOf, 12, in.UseEstimates)
+	baseline, err := projectCashWithEstimates(tx, u, asOf, 12, in.UseEstimates, true)
 	if err != nil {
 		fail(w, 500, "Não foi possível calcular o cenário de referência.")
 		return
@@ -80,7 +80,7 @@ func (a *App) simulateCash(w http.ResponseWriter, r *http.Request, u User) {
 		}
 		events = append(events, fuel...)
 	}
-	realistic := calculateCash(baseline.Opening, slices.Clone(events), baseline.Provisions, asOf, end)
+	realistic := calculateCash(baseline.Opening, slices.Clone(events), baseline.Provisions, asOf, asOf, end)
 	out := make([]simulationMonth, len(realistic.Months))
 	var band int64
 	for i, month := range realistic.Months {

@@ -30,24 +30,25 @@ type projectedPeriod struct {
 }
 
 type cashForecast struct {
-	AsOf          string            `json:"as_of"`
-	Opening       int64             `json:"opening_cents"`
-	Minimum       int64             `json:"minimum_cents"`
-	FirstNegative string            `json:"first_negative_date,omitempty"`
-	NextIncome    string            `json:"next_income_date,omitempty"`
-	BudgetThrough string            `json:"budget_through"`
-	Committed     int64             `json:"committed_cents"`
-	Reserved      int64             `json:"reserved_cents"`
-	Available     int64             `json:"available_cents"`
-	DailyLimit    *int64            `json:"daily_limit_cents"`
-	MonthToDate   projectedPeriod   `json:"month_to_date"`
-	Days          []projectedPeriod `json:"days"`
-	Months        []projectedPeriod `json:"months"`
-	Events        []plannedEvent    `json:"events"`
-	Provisions    []provision       `json:"provisions"`
-	GoalPlans     []plannedGoal     `json:"goal_plans"`
-	Health        forecastHealth    `json:"health"`
-	Unscheduled   []string          `json:"unscheduled_financings"`
+	AsOf              string            `json:"as_of"`
+	Opening           int64             `json:"opening_cents"`
+	Minimum           int64             `json:"minimum_cents"`
+	FirstNegative     string            `json:"first_negative_date,omitempty"`
+	NextIncome        string            `json:"next_income_date,omitempty"`
+	BudgetThrough     string            `json:"budget_through"`
+	Committed         int64             `json:"committed_cents"`
+	Reserved          int64             `json:"reserved_cents"`
+	Available         int64             `json:"available_cents"`
+	DailyLimit        *int64            `json:"daily_limit_cents"`
+	MonthToDate       projectedPeriod   `json:"month_to_date"`
+	Days              []projectedPeriod `json:"days"`
+	Months            []projectedPeriod `json:"months"`
+	Events            []plannedEvent    `json:"events"`
+	ProvisionExpenses []plannedEvent    `json:"provision_expenses"`
+	Provisions        []provision       `json:"provisions"`
+	GoalPlans         []plannedGoal     `json:"goal_plans"`
+	Health            forecastHealth    `json:"health"`
+	Unscheduled       []string          `json:"unscheduled_financings"`
 }
 
 func (a *App) planningForecast(w http.ResponseWriter, r *http.Request, u User) {
@@ -69,7 +70,7 @@ func (a *App) planningForecast(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	defer tx.Rollback()
 	asOf, _ := time.Parse(planningDate, today())
-	forecast, err := projectCashWithEstimates(tx, u, asOf, months, r.URL.Query().Get("estimates") == "1")
+	forecast, err := projectCashWithEstimates(tx, u, asOf, months, r.URL.Query().Get("estimates") == "1", false)
 	if err != nil {
 		fail(w, 500, "Não foi possível calcular a projeção.")
 		return
@@ -78,13 +79,17 @@ func (a *App) planningForecast(w http.ResponseWriter, r *http.Request, u User) {
 }
 
 func projectCash(tx *sql.Tx, u User, asOf time.Time, months int) (cashForecast, error) {
-	return projectCashWithEstimates(tx, u, asOf, months, false)
+	return projectCashWithEstimates(tx, u, asOf, months, false, false)
 }
 
-func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, useEstimates bool) (cashForecast, error) {
+func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, useEstimates, includeCurrentMonth bool) (cashForecast, error) {
 	base := asOf.Format(planningDate)
 	startMonth := asOf.AddDate(0, 0, 1-asOf.Day())
 	end := startMonth.AddDate(0, months, -1)
+	from := asOf
+	if !includeCurrentMonth {
+		from = startMonth.AddDate(0, 1, 0)
+	}
 	accounts, err := accountsAt(tx, u, base)
 	if err != nil {
 		return cashForecast{}, err
@@ -99,7 +104,14 @@ func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, us
 	if err != nil {
 		return cashForecast{}, err
 	}
-	recurring, err := projectRecurring(tx, u, startMonth, end, accounts)
+	provisionExpenses := []plannedEvent{}
+	for _, event := range events {
+		if event.Source == "transaction" && event.Kind == "expense" {
+			provisionExpenses = append(provisionExpenses, event)
+		}
+	}
+	recurringMonth := from.AddDate(0, 0, 1-from.Day())
+	recurring, err := projectRecurring(tx, u, recurringMonth, end, accounts)
 	if err != nil {
 		return cashForecast{}, err
 	}
@@ -125,14 +137,19 @@ func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, us
 		}
 		events = append(events, estimates...)
 	}
-	result := calculateCash(opening, events, reserves, asOf, end)
+	if !includeCurrentMonth {
+		cutoff := from.Format(planningDate)
+		events = slices.DeleteFunc(events, func(event plannedEvent) bool { return event.Due < cutoff })
+	}
+	result := calculateCash(opening, events, reserves, asOf, from, end)
+	result.ProvisionExpenses = provisionExpenses
 	result.MonthToDate, err = realizedCashMonth(tx, u, startMonth, asOf, opening)
 	if err != nil {
 		return cashForecast{}, err
 	}
 	result.Unscheduled = unscheduled
-	result.GoalPlans, err = goalsInForecast(tx, u, result, asOf)
-	result.Health = assessForecast(result)
+	result.GoalPlans, err = goalsInForecast(tx, u, result, from)
+	result.Health = assessForecast(result, asOf)
 	return result, err
 }
 
@@ -159,15 +176,15 @@ WHERE t.owner_id=? AND t.household_id=? AND t.status='paid' AND t.paid_date BETW
 	return month, err
 }
 
-func calculateCash(opening int64, events []plannedEvent, reserves []provision, asOf, end time.Time) cashForecast {
+func calculateCash(opening int64, events []plannedEvent, reserves []provision, asOf, from, end time.Time) cashForecast {
 	base := asOf.Format(planningDate)
-	startMonth := asOf.AddDate(0, 0, 1-asOf.Day())
+	firstMonth := from.AddDate(0, 0, 1-from.Day())
 	slices.SortStableFunc(events, func(a, b plannedEvent) int {
 		return strings.Compare(a.Due, b.Due)
 	})
 	result := cashForecast{
 		AsOf: base, Opening: opening, Minimum: opening, Events: events, Provisions: reserves,
-		BudgetThrough: startMonth.AddDate(0, 1, -1).Format(planningDate),
+		BudgetThrough: firstMonth.AddDate(0, 1, -1).Format(planningDate),
 	}
 	if opening < 0 {
 		result.FirstNegative = base
@@ -195,7 +212,7 @@ func calculateCash(opening int64, events []plannedEvent, reserves []provision, a
 	}
 	balance := opening
 	var month projectedPeriod
-	for date := asOf; !date.After(end); date = date.AddDate(0, 0, 1) {
+	for date := from; !date.After(end); date = date.AddDate(0, 0, 1) {
 		key := date.Format(planningDate)
 		day := byDay[key]
 		balance += day.Income - day.Expense

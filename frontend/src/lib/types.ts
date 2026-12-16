@@ -169,6 +169,7 @@ export type CashForecast = {
     cash_date?: string;
     amount_cents: number;
   }[];
+  provision_expenses: { source_id: number; description: string; due_date: string }[];
   provisions: Provision[];
   goal_plans: PlannedGoal[];
   health: {

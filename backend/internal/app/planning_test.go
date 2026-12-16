@@ -39,7 +39,7 @@ INSERT INTO card_installments(invoice_id,description,purchase_date,amount_cents,
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	got, err := projectCash(tx, User{ID: 1, HouseholdID: 1}, asOf, 3)
+	got, err := projectCashWithEstimates(tx, User{ID: 1, HouseholdID: 1}, asOf, 3, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestScheduledIncomeAndAnnualExpensesInForecast(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		forecast, err := projectCash(tx, User{ID: 1, HouseholdID: 1}, asOf, 3)
+		forecast, err := projectCashWithEstimates(tx, User{ID: 1, HouseholdID: 1}, asOf, 3, false, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,6 +181,9 @@ VALUES
  (1,1,'transfer','Entre contas próprias',30000,30000,1,2,'2026-01-09','2026-01','2026-01-09','paid','private','2026-01-09'),
  (1,1,'transfer','Pagamento de fatura',12000,12000,1,4,'2026-01-10','2026-01','2026-01-10','paid','private','2026-01-10'),
  (1,1,'expense','Cobrança pendente',50000,50000,1,NULL,'2026-01-24','2026-01','2026-01-24','pending','private',NULL),
+ (1,1,'expense','Pendente desde dezembro',35000,35000,1,NULL,'2025-12-20','2025-12','2025-12-20','pending','private',NULL),
+ (1,1,'expense','Despesa de fevereiro',12500,12500,1,NULL,'2026-02-12','2026-02','2026-02-12','pending','private',NULL),
+ (1,1,'income','Receita de fevereiro',40000,40000,1,NULL,'2026-02-05','2026-02','2026-02-05','pending','private',NULL),
  (1,2,'expense','Conta paga pela outra pessoa',90000,90000,3,NULL,'2026-01-11','2026-01','2026-01-11','paid','household','2026-01-11');
 `)
 	if err != nil {
@@ -199,7 +202,14 @@ VALUES
 	if want := (projectedPeriod{Date: "2026-01", Income: 200000, Expense: 56000, Balance: 244000}); forecast.MonthToDate != want {
 		t.Fatalf("realized month = %+v, want %+v", forecast.MonthToDate, want)
 	}
-	if want := (projectedPeriod{Date: "2026-01", Expense: 50000, Balance: 194000}); forecast.Months[0] != want {
+	if len(forecast.Months) != 2 || forecast.Days[0].Date != "2026-02-01" || len(forecast.Events) != 2 {
+		t.Fatalf("unexpected projection horizon: months=%+v, events=%+v", forecast.Months, forecast.Events)
+	}
+	if forecast.Minimum != 244000 || forecast.FirstNegative != "" || forecast.Health.NextMonthCost != 12500 || len(forecast.ProvisionExpenses) != 3 {
+		t.Fatalf("unexpected forecast totals: minimum=%d, negative date=%q, next month cost=%d, selectable expenses=%d",
+			forecast.Minimum, forecast.FirstNegative, forecast.Health.NextMonthCost, len(forecast.ProvisionExpenses))
+	}
+	if want := (projectedPeriod{Date: "2026-02", Income: 40000, Expense: 12500, Balance: 271500}); forecast.Months[0] != want {
 		t.Fatalf("forecast month = %+v, want %+v", forecast.Months[0], want)
 	}
 }

@@ -319,16 +319,22 @@ type forecastHealth struct {
 	MonthlyFloor     int64  `json:"next_month_known_commitments_cents"`
 }
 
-func assessForecast(forecast cashForecast) forecastHealth {
+func assessForecast(forecast cashForecast, asOf time.Time) forecastHealth {
 	var health forecastHealth
-	if len(forecast.Days) > 90 {
-		balance := forecast.Days[90].Balance
-		health.NinetyDayBalance = &balance
+	ninetyDays := asOf.AddDate(0, 0, 90).Format(planningDate)
+	for _, day := range forecast.Days {
+		if day.Date == ninetyDays {
+			balance := day.Balance
+			health.NinetyDayBalance = &balance
+			break
+		}
 	}
-	if len(forecast.Months) < 2 {
+	nextMonth := asOf.AddDate(0, 0, 1-asOf.Day()).AddDate(0, 1, 0).Format("2006-01")
+	index := slices.IndexFunc(forecast.Months, func(month projectedPeriod) bool { return month.Date == nextMonth })
+	if index < 0 {
 		return health
 	}
-	next := forecast.Months[1]
+	next := forecast.Months[index]
 	health.NextMonthIncome = next.Income
 	health.NextMonthCost = next.Expense
 	for _, event := range forecast.Events {

@@ -26,7 +26,7 @@
     (event.cash_date ?? forecast?.as_of)?.slice(0, 7) === selectedMonth
   ) ?? []);
   const days = $derived(forecast?.days.filter(day => day.date.slice(0, 7) === selectedMonth) ?? []);
-  const linkable = $derived(forecast?.events.filter(event => event.source === 'transaction' && event.kind === 'expense') ?? []);
+  const linkable = $derived(forecast?.provision_expenses ?? []);
 
   function editProvision(provision?: Provision) {
     editing = true;
@@ -99,7 +99,7 @@
     <p role="alert">{error}</p>
     <button type="button" onclick={() => retry++}>Tentar novamente</button>
   {:else if forecast}
-    <p>Baseada em lançamentos pendentes, recorrências e faturas registradas.</p>
+    <p>A projeção parte do saldo atual e começa no mês que vem.</p>
     <dl class="figures">
       <div><dt>Saldo atual</dt><dd>{money(forecast.opening_cents)}</dd></div>
       <div><dt>Compromissos até {dateLabel(forecast.budget_through)}</dt><dd>{money(forecast.committed_cents)}</dd></div>
@@ -128,7 +128,7 @@
       </dl>
     </details>
     {#if !forecast.next_income_date}
-      <p>Nenhuma renda futura registrada no horizonte. O saldo livre considera os compromissos até o fim do mês atual.</p>
+      <p>Sem renda futura programada, o saldo livre considera os compromissos até {dateLabel(forecast.budget_through)}.</p>
     {/if}
     {#if forecast.unscheduled_financings.length}
       <p>Informe o primeiro vencimento em Financiamentos para incluir {forecast.unscheduled_financings.join(', ')} no calendário.</p>
@@ -163,7 +163,7 @@
             <tr>
               <th scope="row">
                 {monthLabel(period.date)}
-                <small>{period.date === forecast.month_to_date.date ? 'Previsão para o restante do mês' : 'Projeção'}</small>
+                <small>Projeção</small>
               </th>
               <td>{money(period.income_cents)}</td>
               <td>{money(period.expense_cents)}</td>
