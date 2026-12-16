@@ -212,6 +212,27 @@
       throw Error('Valor acima do limite.');
     return v;
   }
+  async function deleteFinancialSource(source: 'accounts' | 'cards', item: { id: number; name: string }) {
+    if (busy) return;
+    const isCard = source === 'cards';
+    const related = isCard
+      ? 'Todas as faturas, compras, parcelas, rateios e pagamentos vinculados serão excluídos.'
+      : 'Todas as transações, transferências e regras recorrentes vinculadas serão excluídas. Faturas pagas com essa conta voltarão a ficar em aberto.';
+    if (!window.confirm(`Excluir “${item.name}”? ${related}`)) return;
+    if (!window.confirm(`Confirme a exclusão definitiva de “${item.name}”. Essa ação é irreversível.`)) return;
+
+    busy = true;
+    error = notice = '';
+    try {
+      await api(`/${source}/${item.id}`, 'DELETE');
+      notice = isCard ? 'Cartão excluído.' : 'Conta excluída.';
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
   async function api<T>(
     path: string,
     method = 'GET',
@@ -1898,20 +1919,29 @@
                 {@const totals = dashboard?.month === month && dashboard.context === 'personal'
                   ? dashboard.card_totals.find((total) => total.card_id === card.id)
                   : undefined}
-                <button class="panel card-tile" onclick={() => { statementMonth = month; cardDueDay = card.due_day || undefined; cardClosingDay = card.closing_day || undefined; selectedCard = card; }}>
-                  <span class="card-tile-heading">
+                <article class="panel card-tile">
+                  <div class="card-tile-heading">
                     <span class="card-tile-icon"><Icon name="credit" size={23} /></span>
                     <span><strong>{card.name}</strong><small>{cardDetails(card)}</small></span>
-                    <Icon name="chevron" size={17} />
-                  </span>
+                  </div>
                   {#if dashboard?.month === month && dashboard.context === 'personal'}
                     <span class="card-tile-amounts">
                       <span><small>Total das compras</small><strong>{money(totals?.purchase_cents ?? 0)}</strong></span>
                       <span><small>Saldo a pagar</small><strong>{money(totals?.due_cents ?? 0)}</strong></span>
                     </span>
                   {/if}
-                  <span class="card-tile-action">Ver fatura</span>
-                </button>
+                  <div class="card-tile-action">
+                    <button class="text-button" onclick={() => {
+                      statementMonth = month;
+                      cardDueDay = card.due_day || undefined;
+                      cardClosingDay = card.closing_day || undefined;
+                      selectedCard = card;
+                    }}>Ver fatura <Icon name="chevron" size={15} /></button>
+                    <button class="text-button delete-source" disabled={busy} onclick={() => deleteFinancialSource('cards', card)}>
+                      Excluir cartão
+                    </button>
+                  </div>
+                </article>
               {/each}
             </BentoGrid>
           {/if}
@@ -1953,6 +1983,9 @@
                     a.opening_date,
                   )}</small
                 >
+                <button class="text-button delete-source account-delete" disabled={busy} onclick={() => deleteFinancialSource('accounts', a)}>
+                  Excluir conta
+                </button>
               </article>{:else}<section class="panel empty">
                 <Icon name="wallet" size={36} />
                 <h3>Adicione sua primeira conta</h3>

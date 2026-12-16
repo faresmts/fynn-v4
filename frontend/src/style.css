@@ -2090,9 +2090,8 @@ aside nav button.active, .settings-link.active { background: var(--accent-soft);
 .category-donut strong { display: block; color: var(--ink); font-size: 1.05rem; }
 .card-directory { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 16px; margin-bottom: 20px; }
 .card-tile { text-align: left; display: grid; gap: 17px; border-top: 3px solid var(--accent); }
-.card-tile:hover { background: #faf9ff; border-color: var(--accent); }
 .card-tile-heading, .card-tile-amounts { display: grid; align-items: center; gap: 12px; }
-.card-tile-heading { grid-template-columns: auto minmax(0, 1fr) auto; }
+.card-tile-heading { grid-template-columns: auto minmax(0, 1fr); }
 .card-tile-heading strong { overflow-wrap: anywhere; }
 .card-tile-icon { display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); border-radius: 12px; width: 44px; height: 44px; }
 .card-tile-amounts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2178,3 +2177,7 @@ aside nav button.active, .settings-link.active { background: var(--accent-soft);
 }
 .login .brand { margin-bottom: 25px; }
 .period:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.card-tile-action { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 14px; }
+.delete-source { color: var(--danger); padding: 8px 0; }
+.account-delete { align-self: flex-end; margin-top: 8px; }
