@@ -157,6 +157,7 @@ export type CashForecast = {
   reserved_cents: number;
   available_cents: number;
   daily_limit_cents: number | null;
+  month_to_date: ProjectedPeriod;
   days: ProjectedPeriod[];
   months: ProjectedPeriod[];
   events: {

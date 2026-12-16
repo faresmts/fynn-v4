@@ -150,11 +150,25 @@
     {/if}
     <div class="table-wrap">
       <table>
-        <caption>Fechamento mensal projetado</caption>
-        <thead><tr><th scope="col">Mês</th><th scope="col">Entradas</th><th scope="col">Saídas</th><th scope="col">Saldo final</th></tr></thead>
+        <caption>Fluxo de caixa mensal</caption>
+        <thead><tr><th scope="col">Mês</th><th scope="col">Entradas</th><th scope="col">Saídas</th><th scope="col">Saldo</th></tr></thead>
         <tbody>
+          <tr>
+            <th scope="row">{monthLabel(forecast.month_to_date.date)}<small>Realizado até {dateLabel(forecast.as_of)}</small></th>
+            <td>{money(forecast.month_to_date.income_cents)}</td>
+            <td>{money(forecast.month_to_date.expense_cents)}</td>
+            <td>{money(forecast.month_to_date.balance_cents)}<small>Saldo atual</small></td>
+          </tr>
           {#each forecast.months as period (period.date)}
-            <tr><th scope="row">{monthLabel(period.date)}</th><td>{money(period.income_cents)}</td><td>{money(period.expense_cents)}</td><td>{money(period.balance_cents)}</td></tr>
+            <tr>
+              <th scope="row">
+                {monthLabel(period.date)}
+                <small>{period.date === forecast.month_to_date.date ? 'Previsão para o restante do mês' : 'Projeção'}</small>
+              </th>
+              <td>{money(period.income_cents)}</td>
+              <td>{money(period.expense_cents)}</td>
+              <td>{money(period.balance_cents)}<small>Saldo previsto no fechamento</small></td>
+            </tr>
           {/each}
         </tbody>
       </table>

@@ -40,6 +40,7 @@ type cashForecast struct {
 	Reserved      int64             `json:"reserved_cents"`
 	Available     int64             `json:"available_cents"`
 	DailyLimit    *int64            `json:"daily_limit_cents"`
+	MonthToDate   projectedPeriod   `json:"month_to_date"`
 	Days          []projectedPeriod `json:"days"`
 	Months        []projectedPeriod `json:"months"`
 	Events        []plannedEvent    `json:"events"`
@@ -125,10 +126,37 @@ func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, us
 		events = append(events, estimates...)
 	}
 	result := calculateCash(opening, events, reserves, asOf, end)
+	result.MonthToDate, err = realizedCashMonth(tx, u, startMonth, asOf, opening)
+	if err != nil {
+		return cashForecast{}, err
+	}
 	result.Unscheduled = unscheduled
 	result.GoalPlans, err = goalsInForecast(tx, u, result, asOf)
 	result.Health = assessForecast(result)
 	return result, err
+}
+
+func realizedCashMonth(tx *sql.Tx, u User, start, asOf time.Time, balance int64) (projectedPeriod, error) {
+	month := projectedPeriod{Date: start.Format("2006-01"), Balance: balance}
+	err := tx.QueryRow(`
+WITH cash_accounts AS (
+	SELECT id FROM accounts WHERE owner_id=? AND household_id=? AND archived=0
+)
+SELECT
+	coalesce(sum(CASE WHEN
+		(t.type='income' AND source.id IS NOT NULL) OR
+		(t.type='transfer' AND source.id IS NULL AND destination.id IS NOT NULL)
+		THEN t.amount_cents ELSE 0 END),0),
+	coalesce(sum(CASE WHEN source.id IS NOT NULL AND
+		(t.type='expense' OR (t.type='transfer' AND destination.id IS NULL))
+		THEN t.amount_cents ELSE 0 END),0)
+FROM transactions t
+LEFT JOIN cash_accounts source ON source.id=t.account_id
+LEFT JOIN cash_accounts destination ON destination.id=t.destination_id
+WHERE t.owner_id=? AND t.household_id=? AND t.status='paid' AND t.paid_date BETWEEN ? AND ?`,
+		u.ID, u.HouseholdID, u.ID, u.HouseholdID, start.Format(planningDate), asOf.Format(planningDate),
+	).Scan(&month.Income, &month.Expense)
+	return month, err
 }
 
 func calculateCash(opening int64, events []plannedEvent, reserves []provision, asOf, end time.Time) cashForecast {

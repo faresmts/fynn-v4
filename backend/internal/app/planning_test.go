@@ -167,3 +167,39 @@ WHERE status='pending' AND recurring_rule_id IS NOT NULL`).Scan(&incomes, &expen
 		t.Fatalf("generated transactions: %d incomes, %d expenses, err = %v", incomes, expenses, err)
 	}
 }
+
+func TestPersonalCashForecastShowsRealizedCurrentMonth(t *testing.T) {
+	f := setup(t)
+	_, err := f.db.Exec(`
+INSERT INTO accounts(id,household_id,owner_id,name,kind,opening_cents,opening_date,archived)
+VALUES (4,1,1,'Liquidação do cartão','checking',0,'2020-01-01',1);
+INSERT INTO transactions(household_id,owner_id,type,description,amount_cents,expected_cents,account_id,destination_id,
+ date,competence,due_date,status,visibility,paid_date)
+VALUES
+ (1,1,'income','Receita recebida neste mês',200000,200000,1,NULL,'2025-12-30','2025-12','2026-01-05','paid','private','2026-01-05'),
+ (1,1,'expense','Conta compartilhada paga',44000,50000,1,NULL,'2026-01-08','2026-01','2026-01-08','paid','household','2026-01-08'),
+ (1,1,'transfer','Entre contas próprias',30000,30000,1,2,'2026-01-09','2026-01','2026-01-09','paid','private','2026-01-09'),
+ (1,1,'transfer','Pagamento de fatura',12000,12000,1,4,'2026-01-10','2026-01','2026-01-10','paid','private','2026-01-10'),
+ (1,1,'expense','Cobrança pendente',50000,50000,1,NULL,'2026-01-24','2026-01','2026-01-24','pending','private',NULL),
+ (1,2,'expense','Conta paga pela outra pessoa',90000,90000,3,NULL,'2026-01-11','2026-01','2026-01-11','paid','household','2026-01-11');
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	asOf := time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC)
+	forecast, err := projectCash(tx, User{ID: 1, HouseholdID: 1}, asOf, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (projectedPeriod{Date: "2026-01", Income: 200000, Expense: 56000, Balance: 244000}); forecast.MonthToDate != want {
+		t.Fatalf("realized month = %+v, want %+v", forecast.MonthToDate, want)
+	}
+	if want := (projectedPeriod{Date: "2026-01", Expense: 50000, Balance: 194000}); forecast.Months[0] != want {
+		t.Fatalf("forecast month = %+v, want %+v", forecast.Months[0], want)
+	}
+}
