@@ -47,6 +47,7 @@ func (a *App) Handler(frontend string) http.Handler {
 	m.HandleFunc("GET /api/v1/recurring-rules", a.authenticated(a.rules))
 	m.HandleFunc("POST /api/v1/recurring-rules", a.authenticated(a.createRule))
 	m.HandleFunc("DELETE /api/v1/recurring-rules/{id}", a.authenticated(a.deleteRule))
+	m.HandleFunc("PATCH /api/v1/recurring-rules/{id}/sharing", a.authenticated(a.shareRule))
 	m.HandleFunc("POST /api/v1/recurring-rules/generate", a.authenticated(a.generateRules))
 	m.HandleFunc("PATCH /api/v1/settings", a.authenticated(a.settings))
 	m.HandleFunc("GET /api/v1/sharing/income-snapshots", a.authenticated(a.incomeSnapshots))

@@ -64,7 +64,7 @@ export type Dashboard = {
   }[];
   household_expenses: {
     source: 'transaction' | 'invoice';
-    mode: 'monthly_income_ratio' | 'equal' | 'custom';
+    mode: 'monthly_income_ratio' | 'equal' | 'custom' | 'needs_income';
     version: number;
     shares: Record<string,number>;
     id: number;
@@ -91,6 +91,7 @@ export type Rule = {
   ends_on: string;
   adjusted_cents: number;
   adjusted_from: string;
+  shared: boolean;
 };
 export type Settlement = {
   id: number;
@@ -168,7 +169,9 @@ export type CashForecast = {
     due_date: string;
     cash_date?: string;
     amount_cents: number;
+    full_amount_cents?: number;
   }[];
+  shared_income_missing: boolean;
   provision_expenses: { source_id: number; description: string; due_date: string }[];
   provisions: Provision[];
   goal_plans: PlannedGoal[];

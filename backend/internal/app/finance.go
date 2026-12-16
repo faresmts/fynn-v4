@@ -278,7 +278,9 @@ func (a *App) transactionList(u User, month, context string) ([]Transaction, err
 		shares = make(map[int64]int64)
 		for _, cost := range costs {
 			if cost.Source == "transaction" {
-				shares[cost.ID] = cost.Shares[u.ID]
+				if share, ok := cost.Shares[u.ID]; ok {
+					shares[cost.ID] = share
+				}
 			}
 		}
 	}

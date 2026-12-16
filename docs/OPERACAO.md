@@ -78,7 +78,7 @@ O teste automatizado verifica restauração local de snapshot em WAL. Criptograf
 
 ## Releases e rollback
 
-Executar testes e backup verificado antes de migrar. Guardar release anterior e checksum. O esquema atual é a versão 13. As migrações são aplicadas em transações ao iniciar. Downgrade de binário não desfaz migrações. Em futuras mudanças incompatíveis, avaliar dados posteriores antes de restaurar cópia em manutenção.
+Executar testes e backup verificado antes de migrar. Guardar release anterior e checksum. O esquema atual é a versão 14. As migrações são aplicadas em transações ao iniciar. Downgrade de binário não desfaz migrações. Em futuras mudanças incompatíveis, avaliar dados posteriores antes de restaurar cópia em manutenção.
 
 ## Referências de implementação
 

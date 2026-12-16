@@ -11,15 +11,19 @@ import (
 const planningDate = "2006-01-02"
 
 type plannedEvent struct {
-	Source      string `json:"source"`
-	ID          int64  `json:"source_id"`
-	Kind        string `json:"kind"`
-	Description string `json:"description"`
-	Due         string `json:"due_date"`
-	CashDate    string `json:"cash_date,omitempty"`
-	Amount      int64  `json:"amount_cents"`
-	CategoryID  int64  `json:"category_id,omitempty"`
-	Competence  string `json:"-"`
+	Source      string        `json:"source"`
+	ID          int64         `json:"source_id"`
+	Kind        string        `json:"kind"`
+	Description string        `json:"description"`
+	Due         string        `json:"due_date"`
+	CashDate    string        `json:"cash_date,omitempty"`
+	Amount      int64         `json:"amount_cents"`
+	CategoryID  int64         `json:"category_id,omitempty"`
+	Competence  string        `json:"-"`
+	OwnerID     int64         `json:"-"`
+	Shared      bool          `json:"-"`
+	ManualShare sql.NullInt64 `json:"-"`
+	FullAmount  int64         `json:"full_amount_cents,omitempty"`
 }
 
 type projectedPeriod struct {
@@ -30,25 +34,26 @@ type projectedPeriod struct {
 }
 
 type cashForecast struct {
-	AsOf              string            `json:"as_of"`
-	Opening           int64             `json:"opening_cents"`
-	Minimum           int64             `json:"minimum_cents"`
-	FirstNegative     string            `json:"first_negative_date,omitempty"`
-	NextIncome        string            `json:"next_income_date,omitempty"`
-	BudgetThrough     string            `json:"budget_through"`
-	Committed         int64             `json:"committed_cents"`
-	Reserved          int64             `json:"reserved_cents"`
-	Available         int64             `json:"available_cents"`
-	DailyLimit        *int64            `json:"daily_limit_cents"`
-	MonthToDate       projectedPeriod   `json:"month_to_date"`
-	Days              []projectedPeriod `json:"days"`
-	Months            []projectedPeriod `json:"months"`
-	Events            []plannedEvent    `json:"events"`
-	ProvisionExpenses []plannedEvent    `json:"provision_expenses"`
-	Provisions        []provision       `json:"provisions"`
-	GoalPlans         []plannedGoal     `json:"goal_plans"`
-	Health            forecastHealth    `json:"health"`
-	Unscheduled       []string          `json:"unscheduled_financings"`
+	AsOf                string            `json:"as_of"`
+	Opening             int64             `json:"opening_cents"`
+	Minimum             int64             `json:"minimum_cents"`
+	FirstNegative       string            `json:"first_negative_date,omitempty"`
+	NextIncome          string            `json:"next_income_date,omitempty"`
+	BudgetThrough       string            `json:"budget_through"`
+	Committed           int64             `json:"committed_cents"`
+	Reserved            int64             `json:"reserved_cents"`
+	Available           int64             `json:"available_cents"`
+	DailyLimit          *int64            `json:"daily_limit_cents"`
+	MonthToDate         projectedPeriod   `json:"month_to_date"`
+	Days                []projectedPeriod `json:"days"`
+	Months              []projectedPeriod `json:"months"`
+	Events              []plannedEvent    `json:"events"`
+	ProvisionExpenses   []plannedEvent    `json:"provision_expenses"`
+	SharedIncomeMissing bool              `json:"shared_income_missing"`
+	Provisions          []provision       `json:"provisions"`
+	GoalPlans           []plannedGoal     `json:"goal_plans"`
+	Health              forecastHealth    `json:"health"`
+	Unscheduled         []string          `json:"unscheduled_financings"`
 }
 
 func (a *App) planningForecast(w http.ResponseWriter, r *http.Request, u User) {
@@ -106,12 +111,12 @@ func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, us
 	}
 	provisionExpenses := []plannedEvent{}
 	for _, event := range events {
-		if event.Source == "transaction" && event.Kind == "expense" {
+		if event.Source == "transaction" && event.Kind == "expense" && event.OwnerID == u.ID {
 			provisionExpenses = append(provisionExpenses, event)
 		}
 	}
 	recurringMonth := from.AddDate(0, 0, 1-from.Day())
-	recurring, err := projectRecurring(tx, u, recurringMonth, end, accounts)
+	recurring, err := projectRecurring(tx, u, recurringMonth, end)
 	if err != nil {
 		return cashForecast{}, err
 	}
@@ -130,19 +135,28 @@ func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, us
 			events = append(events, plannedEvent{Source: "provision", ID: reserve.ID, Kind: "expense", Description: reserve.Name, Due: reserve.Due, Amount: reserve.Target})
 		}
 	}
+	if !includeCurrentMonth {
+		cutoff := from.Format(planningDate)
+		events = slices.DeleteFunc(events, func(event plannedEvent) bool { return event.Due < cutoff })
+	}
+	events, missingIncome, err := applyRecurringShares(tx, u, base[:7], events)
+	if err != nil {
+		return cashForecast{}, err
+	}
 	if useEstimates {
 		estimates, err := residualEstimates(tx, u, asOf, end, events)
 		if err != nil {
 			return cashForecast{}, err
 		}
-		events = append(events, estimates...)
-	}
-	if !includeCurrentMonth {
-		cutoff := from.Format(planningDate)
-		events = slices.DeleteFunc(events, func(event plannedEvent) bool { return event.Due < cutoff })
+		for _, event := range estimates {
+			if includeCurrentMonth || event.Due >= from.Format(planningDate) {
+				events = append(events, event)
+			}
+		}
 	}
 	result := calculateCash(opening, events, reserves, asOf, from, end)
 	result.ProvisionExpenses = provisionExpenses
+	result.SharedIncomeMissing = missingIncome
 	result.MonthToDate, err = realizedCashMonth(tx, u, startMonth, asOf, opening)
 	if err != nil {
 		return cashForecast{}, err
@@ -259,17 +273,22 @@ func calculateCash(opening int64, events []plannedEvent, reserves []provision, a
 func loadCommitments(tx *sql.Tx, u User, end string) ([]plannedEvent, error) {
 	rows, err := tx.Query(`
 SELECT 'transaction',t.id,t.type,t.description,t.due_date,t.amount_cents,coalesce(t.category_id,0),t.competence
+,t.owner_id,coalesce(r.shared=1 AND t.visibility='household' AND t.type='expense',0),
+CASE WHEN (SELECT sum(s.share_cents) FROM transaction_shares s WHERE s.transaction_id=t.id)=t.amount_cents
+THEN (SELECT s.share_cents FROM transaction_shares s WHERE s.transaction_id=t.id AND s.participant_id=?) END
 FROM transactions t JOIN accounts a ON a.id=t.account_id AND a.archived=0
-WHERE t.owner_id=? AND t.household_id=? AND t.status='pending' AND t.type IN ('income','expense')
+LEFT JOIN recurring_rules r ON r.id=t.recurring_rule_id
+WHERE (t.owner_id=? OR (r.shared=1 AND t.visibility='household' AND t.type='expense'))
+  AND t.household_id=? AND t.status='pending' AND t.type IN ('income','expense')
   AND t.due_date<=? AND NOT EXISTS(SELECT 1 FROM card_installments l WHERE l.transaction_id=t.id)
 UNION ALL
-SELECT 'invoice',i.id,'expense',c.name,i.due_date,sum(l.amount_cents),0,i.reference_month
+SELECT 'invoice',i.id,'expense',c.name,i.due_date,sum(l.amount_cents),0,i.reference_month,c.owner_id,0,NULL
 FROM card_invoices i JOIN cards c ON c.id=i.card_id JOIN card_installments l ON l.invoice_id=i.id
 LEFT JOIN transactions t ON t.id=l.transaction_id
 WHERE c.owner_id=? AND c.household_id=? AND i.status='open' AND i.due_date<=?
   AND (t.id IS NULL OR t.status='pending')
 GROUP BY i.id
-ORDER BY 1,2`, u.ID, u.HouseholdID, end, u.ID, u.HouseholdID, end)
+ORDER BY 1,2`, u.ID, u.ID, u.HouseholdID, end, u.ID, u.HouseholdID, end)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +296,7 @@ ORDER BY 1,2`, u.ID, u.HouseholdID, end, u.ID, u.HouseholdID, end)
 	events := []plannedEvent{}
 	for rows.Next() {
 		var event plannedEvent
-		if err := rows.Scan(&event.Source, &event.ID, &event.Kind, &event.Description, &event.Due, &event.Amount, &event.CategoryID, &event.Competence); err != nil {
+		if err := rows.Scan(&event.Source, &event.ID, &event.Kind, &event.Description, &event.Due, &event.Amount, &event.CategoryID, &event.Competence, &event.OwnerID, &event.Shared, &event.ManualShare); err != nil {
 			return nil, err
 		}
 		events = append(events, event)
@@ -285,13 +304,14 @@ ORDER BY 1,2`, u.ID, u.HouseholdID, end, u.ID, u.HouseholdID, end)
 	return events, rows.Err()
 }
 
-func projectRecurring(tx *sql.Tx, u User, start, end time.Time, accounts []Account) ([]plannedEvent, error) {
-	rules, err := activeRules(tx, u)
+func projectRecurring(tx *sql.Tx, u User, start, end time.Time) ([]plannedEvent, error) {
+	rules, err := activeRules(tx, u, true)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT recurring_rule_id,competence FROM transactions
-WHERE owner_id=? AND household_id=? AND recurring_rule_id IS NOT NULL AND competence BETWEEN ? AND ?`,
+	rows, err := tx.Query(`SELECT t.recurring_rule_id,t.competence FROM transactions t
+JOIN recurring_rules r ON r.id=t.recurring_rule_id
+WHERE (t.owner_id=? OR r.shared=1) AND t.household_id=? AND t.competence BETWEEN ? AND ?`,
 		u.ID, u.HouseholdID, start.Format("2006-01"), end.Format("2006-01"))
 	if err != nil {
 		return nil, err
@@ -312,10 +332,6 @@ WHERE owner_id=? AND household_id=? AND recurring_rule_id IS NOT NULL AND compet
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	accountDates := make(map[int64]string, len(accounts))
-	for _, account := range accounts {
-		accountDates[account.ID] = account.Date
-	}
 	var events []plannedEvent
 	for date := start; !date.After(end); date = date.AddDate(0, 1, 0) {
 		month := date.Format("2006-01")
@@ -324,13 +340,44 @@ WHERE owner_id=? AND household_id=? AND recurring_rule_id IS NOT NULL AND compet
 				continue
 			}
 			due, scheduled := rule.scheduledDate(month)
-			if openingDate, ok := accountDates[rule.AccountID]; scheduled && ok && due >= openingDate {
+			if scheduled && due >= rule.AccountDate {
 				events = append(events, plannedEvent{
 					Source: "recurring", ID: rule.ID, Kind: rule.Type, Description: rule.Description,
 					Due: due, Amount: rule.amountAt(month), CategoryID: rule.CategoryID, Competence: month,
+					OwnerID: rule.OwnerID, Shared: rule.Shared,
 				})
 			}
 		}
 	}
 	return events, nil
+}
+
+func applyRecurringShares(tx *sql.Tx, u User, month string, events []plannedEvent) ([]plannedEvent, bool, error) {
+	var people []resident
+	if slices.ContainsFunc(events, func(event plannedEvent) bool { return event.Shared && !event.ManualShare.Valid }) {
+		var err error
+		people, err = residents(tx, u, month)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	result := events[:0]
+	var missing bool
+	for _, event := range events {
+		if event.Shared {
+			event.FullAmount = event.Amount
+			if event.ManualShare.Valid {
+				event.Amount = event.ManualShare.Int64
+			} else {
+				shares, err := allocateSplit(event.Amount, people, "monthly_income_ratio", nil)
+				if err != nil || shares == nil {
+					missing = true
+					continue
+				}
+				event.Amount = shares[u.ID]
+			}
+		}
+		result = append(result, event)
+	}
+	return result, missing, nil
 }

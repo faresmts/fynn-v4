@@ -31,17 +31,18 @@ type ContributorTotal struct {
 	BalanceCents        int64  `json:"balance_cents"`
 }
 type HouseholdExpense struct {
-	Source      string          `json:"source"`
-	Version     int             `json:"version"`
-	Mode        string          `json:"mode"`
-	Shares      map[int64]int64 `json:"shares"`
-	OwnerID     int64           `json:"-"`
-	ID          int64           `json:"id"`
-	Description string          `json:"description"`
-	Category    string          `json:"category"`
-	AmountCents int64           `json:"amount_cents"`
-	Status      string          `json:"status"`
-	DueDate     string          `json:"due_date"`
+	Source           string          `json:"source"`
+	Version          int             `json:"version"`
+	Mode             string          `json:"mode"`
+	Shares           map[int64]int64 `json:"shares"`
+	OwnerID          int64           `json:"-"`
+	ID               int64           `json:"id"`
+	Description      string          `json:"description"`
+	Category         string          `json:"category"`
+	AmountCents      int64           `json:"amount_cents"`
+	Status           string          `json:"status"`
+	DueDate          string          `json:"due_date"`
+	SharedRecurrence bool            `json:"-"`
 }
 
 func (a *App) householdBreakdown(u User, month string) ([]HouseholdExpense, []ContributorTotal, error) {
@@ -59,8 +60,10 @@ func householdBreakdownAt(tx *sql.Tx, u User, month string) ([]HouseholdExpense,
 		return nil, nil, e
 	}
 	rows, e := tx.Query(`SELECT h.source,h.id,h.version,h.owner_id,h.description,h.category,h.amount_cents,h.status,h.due_date,
- coalesce(s.participant_id,0),coalesce(s.share_cents,0),coalesce(s.basis,'')
+ coalesce(s.participant_id,0),coalesce(s.share_cents,0),coalesce(r.shared=1 AND t.status='pending',0),coalesce(s.basis,'')
  FROM household_costs h LEFT JOIN household_cost_shares s ON s.source=h.source AND s.id=h.id
+ LEFT JOIN transactions t ON h.source='transaction' AND t.id=h.id
+ LEFT JOIN recurring_rules r ON r.id=t.recurring_rule_id
  WHERE h.household_id=? AND h.competence=? ORDER BY h.date DESC,h.source,h.id,s.participant_id`, u.HouseholdID, month)
 	if e != nil {
 		return nil, nil, e
@@ -70,7 +73,7 @@ func householdBreakdownAt(tx *sql.Tx, u User, month string) ([]HouseholdExpense,
 	for rows.Next() {
 		var x HouseholdExpense
 		var uid, cents int64
-		if e = rows.Scan(&x.Source, &x.ID, &x.Version, &x.OwnerID, &x.Description, &x.Category, &x.AmountCents, &x.Status, &x.DueDate, &uid, &cents, &x.Mode); e != nil {
+		if e = rows.Scan(&x.Source, &x.ID, &x.Version, &x.OwnerID, &x.Description, &x.Category, &x.AmountCents, &x.Status, &x.DueDate, &uid, &cents, &x.SharedRecurrence, &x.Mode); e != nil {
 			return nil, nil, e
 		}
 		if len(costs) == 0 || costs[len(costs)-1].Source != x.Source || costs[len(costs)-1].ID != x.ID {
@@ -88,6 +91,19 @@ func householdBreakdownAt(tx *sql.Tx, u User, month string) ([]HouseholdExpense,
 	for i, p := range people {
 		contributors[i] = ContributorTotal{UserID: p.ID, Name: p.Name}
 	}
+	currentPeople := people
+	currentMonth := today()[:7]
+	if month != currentMonth {
+		for _, expense := range costs {
+			if expense.SharedRecurrence && expense.Status == "pending" {
+				currentPeople, e = residents(tx, u, currentMonth)
+				if e != nil {
+					return nil, nil, e
+				}
+				break
+			}
+		}
+	}
 	for i := range costs {
 		x := &costs[i]
 		var saved int64
@@ -96,8 +112,15 @@ func householdBreakdownAt(tx *sql.Tx, u User, month string) ([]HouseholdExpense,
 		}
 		if saved != x.AmountCents {
 			x.Mode = "monthly_income_ratio"
-			x.Shares, e = allocateSplit(x.AmountCents, people, x.Mode, nil)
-			if e != nil {
+			splitPeople := people
+			if x.SharedRecurrence && x.Status == "pending" {
+				splitPeople = currentPeople
+			}
+			x.Shares, e = allocateSplit(x.AmountCents, splitPeople, x.Mode, nil)
+			if e != nil && x.SharedRecurrence {
+				x.Mode = "needs_income"
+				x.Shares = map[int64]int64{}
+			} else if e != nil {
 				x.Mode = "equal"
 				x.Shares, e = allocateSplit(x.AmountCents, people, x.Mode, nil)
 			}

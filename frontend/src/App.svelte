@@ -114,6 +114,7 @@
   );
   let ruleFrequency = $state<Rule['frequency']>('monthly');
   let ruleEndsOn = $state('');
+  let ruleShared = $state(false);
   let ruleAdjusted = $state(''), ruleAdjustFrom = $state('');
   let customShares = $state<Record<string, string>>({});
   let name = $state(''),
@@ -570,8 +571,10 @@
     day = 10;
     ruleFrequency = 'monthly';
     ruleEndsOn = '';
+    ruleShared = false;
     ruleAdjusted = ruleAdjustFrom = '';
-    splitMode = item?.mode ?? (sharingSummary?.status === 'ready' ? 'monthly_income_ratio' : 'equal');
+    splitMode = item?.mode === 'needs_income' ? 'monthly_income_ratio'
+      : item?.mode ?? (sharingSummary?.status === 'ready' ? 'monthly_income_ratio' : 'equal');
     customShares = {};
     if (which === 'split' && sharingSummary) {
       for (const person of sharingSummary.people)
@@ -637,6 +640,7 @@
           type: kind,
           frequency: ruleFrequency,
           ends_on: ruleEndsOn || '',
+          shared: kind === 'expense' && ruleShared,
           adjusted_cents: ruleAdjusted.trim() ? cents(ruleAdjusted) : 0,
           adjusted_from: ruleAdjustFrom || '',
         });
@@ -682,6 +686,21 @@
       busy = false;
     }
   }
+  async function changeRuleSharing(rule: Rule, shared: boolean) {
+    if (busy) return;
+    busy = true;
+    error = notice = '';
+    try {
+      await api('/recurring-rules/' + rule.id + '/sharing', 'PATCH', { shared });
+      notice = shared ? 'Recorrência compartilhada com Nossa casa.' : 'Recorrência movida para Minhas finanças.';
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
   async function deleteRule(rule: Rule) {
     if (busy || !window.confirm(`Excluir “${rule.description}”? Os lançamentos que já foram gerados continuam em Transações.`)) return;
     busy = true;
@@ -1140,8 +1159,14 @@
                           ? 'Pago'
                           : `Vence ${dateLabel(expense.due_date)}`}</small
                       >
-                      <small>{expense.mode === 'equal' ? 'Divisão igual' : expense.mode === 'custom' ? 'Divisão manual' : 'Proporcional à renda'}
-                        · {sharingSummary?.people.map(p => p.name + ' ' + money(expense.shares[p.id] ?? 0)).join(' · ')}</small>
+                      <small>
+                        {#if expense.mode === 'needs_income'}
+                          Confirme as rendas do mês atual para ver o rateio.
+                        {:else}
+                          {expense.mode === 'equal' ? 'Divisão igual' : expense.mode === 'custom' ? 'Divisão manual' : 'Proporcional à renda'}
+                          · {sharingSummary?.people.map(p => p.name + ' ' + money(expense.shares[p.id] ?? 0)).join(' · ')}
+                        {/if}
+                      </small>
                     </div>
                     <strong class="amount">{money(expense.amount_cents)}</strong
                     >
@@ -1968,9 +1993,21 @@
                   >
                 </div>
                 <div class="rule-actions">
-                  <span>{money(r.amount_cents)}<small>valor previsto</small>
+                  <span>{money(r.amount_cents)}<small>{r.shared ? 'total da casa' : 'valor previsto'}</small>
                     {#if r.adjusted_from}<small>{money(r.adjusted_cents)} a partir de {monthLabel(r.adjusted_from)}</small>{/if}
                   </span>
+                  {#if r.type === 'expense'}
+                    <label class="rule-sharing">
+                      <input type="checkbox" checked={r.shared} disabled={busy}
+                        aria-label={`Compartilhar ${r.description} com Nossa casa`}
+                        onchange={(event) => {
+                          const checked = event.currentTarget.checked;
+                          event.currentTarget.checked = r.shared;
+                          void changeRuleSharing(r, checked);
+                        }} />
+                      Nossa casa
+                    </label>
+                  {/if}
                   <button class="secondary small-button" type="button" disabled={busy}
                     aria-label={`Excluir recorrência ${r.description}`} onclick={() => deleteRule(r)}>
                     <Icon name="trash" size={15} />Excluir
@@ -2504,8 +2541,12 @@
             <label>Novo valor após reajuste (R$, opcional)<input bind:value={ruleAdjusted} inputmode="decimal" /></label>
             <label>Mês do reajuste<input type="month" bind:value={ruleAdjustFrom} min={competence} max="2100-12" /></label>
           </div>
+          {#if kind === 'expense'}
+            <label class="rule-sharing"><input type="checkbox" bind:checked={ruleShared} />Compartilhar com Nossa casa</label>
+          {/if}
           <p class="form-hint">
             A regra entra na projeção ao salvar. Use “Gerar lançamentos do mês” para criar as ocorrências pendentes.
+            {#if kind === 'expense' && ruleShared}Informe o valor total da conta. O planejamento pessoal usa sua cota proporcional às rendas confirmadas do mês atual.{/if}
             {#if ruleFrequency === 'annual'}A ocorrência se repete no mês escolhido em “A partir de”.{/if}
           </p>{/if}
       {/if}

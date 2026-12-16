@@ -262,7 +262,7 @@ func residualEstimates(tx *sql.Tx, u User, base, end time.Time, events []planned
 	covered := map[estimateBucket]int64{}
 	for _, event := range events {
 		if event.Kind == "expense" && event.CategoryID != 0 {
-			covered[estimateBucket{event.Competence, event.CategoryID}] += event.Amount
+			covered[estimateBucket{event.Competence, event.CategoryID}] += max(event.Amount, event.FullAmount)
 		}
 	}
 	rows, err := tx.Query(`

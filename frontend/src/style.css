@@ -1316,11 +1316,19 @@ input[type='file'] { padding:10px; }
 }
 .rule-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-left: auto;
 }
+.rule-sharing {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 32px;
+}
+.rule-sharing input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
 .rule-actions > span {
   text-align: right;
 }

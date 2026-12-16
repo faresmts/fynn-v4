@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
@@ -211,5 +212,83 @@ VALUES
 	}
 	if want := (projectedPeriod{Date: "2026-02", Income: 40000, Expense: 12500, Balance: 271500}); forecast.Months[0] != want {
 		t.Fatalf("forecast month = %+v, want %+v", forecast.Months[0], want)
+	}
+}
+
+func TestSharedRecurrenceProjectsCurrentIncomeSharesBeforeAndAfterGeneration(t *testing.T) {
+	f := setup(t)
+	asOf, err := time.Parse(planningDate, today())
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := asOf.Format("2006-01")
+	next := asOf.AddDate(0, 0, 1-asOf.Day()).AddDate(0, 1, 0).Format("2006-01")
+	if _, err := f.db.Exec(`INSERT INTO income_snapshots(household_id,user_id,month,income_cents,confirmed)
+VALUES (1,1,?,600000,1),(1,2,?,300000,1)`, current, current); err != nil {
+		t.Fatal(err)
+	}
+	const rules = "/api/v1/recurring-rules"
+	rule := Rule{Description: "Aluguel", Amount: 180000, Day: 10, AccountID: 1, CategoryID: 5, StartsOn: next, Shared: true}
+	w := f.request("POST", rules, rule, "")
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &created) != nil || created.ID < 1 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	assertExpense := func(userID int64, amount int64, source string) {
+		t.Helper()
+		tx, err := f.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		result, err := projectCash(tx, User{ID: userID, HouseholdID: 1}, asOf, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.SharedIncomeMissing || result.Months[0].Expense != amount {
+			t.Fatalf("user %d: month=%+v, missing=%v", userID, result.Months[0], result.SharedIncomeMissing)
+		}
+		if len(result.Events) == 0 || result.Events[0].Amount != amount ||
+			result.Events[0].Source != source || result.Events[0].FullAmount != rule.Amount {
+			t.Fatalf("user %d: unexpected events %+v", userID, result.Events)
+		}
+	}
+	assertExpense(1, 120000, "recurring")
+	assertExpense(2, 60000, "recurring")
+
+	if w = f.request("POST", rules+"/generate", map[string]string{"month": next}, ""); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	assertExpense(1, 120000, "transaction")
+	assertExpense(2, 60000, "transaction")
+	if _, err := f.db.Exec(`UPDATE income_snapshots SET income_cents=600000 WHERE user_id=2 AND month=?`, current); err != nil {
+		t.Fatal(err)
+	}
+	assertExpense(1, 90000, "transaction")
+
+	app := New(f.db, "", false, false)
+	user := User{ID: 2, HouseholdID: 1}
+	costs, _, err := app.householdBreakdown(user, next)
+	if err != nil || len(costs) != 1 || costs[0].AmountCents != rule.Amount || costs[0].Shares[2] != 90000 {
+		t.Fatalf("household costs: %+v, err=%v", costs, err)
+	}
+	items, err := app.transactionList(user, next, "personal")
+	if err != nil || len(items) != 1 || items[0].PersonalShare == nil || *items[0].PersonalShare != 90000 || items[0].AccountID != 0 {
+		t.Fatalf("partner transactions: %+v, err=%v", items, err)
+	}
+	path := rules + "/" + itoa(created.ID) + "/sharing"
+	f.login("marina@test.local", "other-test-password")
+	if w = f.request("PATCH", path, map[string]bool{"shared": false}, ""); w.Code != http.StatusNotFound {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	f.login("alex@test.local", "strong-test-password")
+	if w = f.request("PATCH", path, map[string]bool{"shared": false}, ""); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	costs, _, err = app.householdBreakdown(user, next)
+	if err != nil || len(costs) != 0 {
+		t.Fatalf("private costs were visible: %+v, err=%v", costs, err)
 	}
 }

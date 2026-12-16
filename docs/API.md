@@ -17,8 +17,9 @@ Autenticação: cookie `mf_session` HttpOnly, SameSite Strict, Secure sob origem
 | POST | `/transactions` | Cria lançamento; obrigatório header `Idempotency-Key` de 16–100 caracteres |
 | PATCH | `/transactions/{id}` | `{version,action,amount_cents?,paid_date?,description?}`; `pay`, `edit` ou `cancel`; apenas titular |
 | GET | `/dashboard?month=2026-11&context=personal` | Totais, mês anterior, seis meses, categorias, saldos, recentes e próximos |
-| GET / POST | `/recurring-rules` | Regras próprias / cria `{description,amount_cents,day,account_id,category_id,starts_on,type,frequency,ends_on}` |
+| GET / POST | `/recurring-rules` | Regras próprias / cria `{description,amount_cents,day,account_id,category_id,starts_on,type,frequency,ends_on,shared}` |
 | POST | `/recurring-rules/generate` | `{month}` → `{created}`. Gera receitas e despesas pendentes, uma por regra e competência. |
+| PATCH | `/recurring-rules/{id}/sharing` | `{shared}` aplica a visibilidade da regra de despesa às suas ocorrências pendentes. |
 | DELETE | `/recurring-rules/{id}` | Desativa uma regra própria, preservando todos os lançamentos gerados. Retorna `{id}`. |
 | PATCH | `/settings` | `{name,current_password?,new_password?}` → `{ok,login_required}` |
 
@@ -56,6 +57,8 @@ Pagamento preservando os R$ 280,00 previstos:
 Em `/recurring-rules`, `type` aceita `expense` ou `income` e `frequency` aceita `monthly` ou `annual`. Quando omitidos, os padrões são `expense` e `monthly`. Use `starts_on` no formato `AAAA-MM` e `day` de 1 a 31. Uma regra anual repete a ocorrência no mês de `starts_on`. O dia é ajustado ao último dia dos meses mais curtos.
 
 `ends_on` é opcional. Quando preenchido, deve ser uma data inclusiva em `AAAA-MM-DD` igual ou posterior à primeira ocorrência. A projeção inclui as regras válidas imediatamente. Quando se gera um lançamento para aquela regra e competência, a projeção passa a usar o lançamento correspondente.
+
+Quando `shared=true`, as despesas geradas ficam em Nossa casa com seu valor integral. No planejamento pessoal, o rateio padrão usa as rendas confirmadas do mês corrente, mesmo para uma ocorrência futura. Um rateio manual salvo para uma ocorrência prevalece. Valores já realizados seguem o caixa registrado.
 
 ## Projeção de caixa pessoal
 

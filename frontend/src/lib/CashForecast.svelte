@@ -100,6 +100,9 @@
     <button type="button" onclick={() => retry++}>Tentar novamente</button>
   {:else if forecast}
     <p>A projeção parte do saldo atual e começa no mês que vem.</p>
+    {#if forecast.shared_income_missing}
+      <p class="form-error">Confirme as rendas do mês atual em Nossa casa para incluir as recorrências compartilhadas sem rateio.</p>
+    {/if}
     <dl class="figures">
       <div><dt>Saldo atual</dt><dd>{money(forecast.opening_cents)}</dd></div>
       <div><dt>Compromissos até {dateLabel(forecast.budget_through)}</dt><dd>{money(forecast.committed_cents)}</dd></div>
@@ -220,6 +223,7 @@
                 <strong>{event.description}</strong>
                 <small>
                   {sourceLabels[event.source]} · {dateLabel(event.due_date)}
+                  {#if event.full_amount_cents !== undefined} · Sua cota · Total da casa: {money(event.full_amount_cents)}{/if}
                   {#if !event.cash_date} · A confirmar{:else if event.cash_date !== event.due_date} · Vencido{/if}
                 </small>
               </div>
