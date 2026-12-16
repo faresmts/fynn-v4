@@ -60,6 +60,8 @@ export type Dashboard = {
     name: string;
     paid_cents: number;
     responsibility_cents: number;
+    repassed_cents: number;
+    received_cents: number;
     balance_cents: number;
   }[];
   household_expenses: {

@@ -1209,49 +1209,39 @@
               <div class="panel-heading">
                 <div>
                   <h2>Contribuição para a casa</h2>
-                  <p>Despesas compartilhadas pagas em {monthLabel(month)}.</p>
+                  <p>Rateio e acertos de {monthLabel(month)}.</p>
                 </div>
                 <span class="icon-muted"><Icon name="home" size={19} /></span>
               </div>
               <div class="contributors-list">
-                {#each dashboard.contributors as contributor}
+                {#each dashboard.contributors as contributor (contributor.user_id)}
+                  {@const covered = contributor.paid_cents + contributor.repassed_cents - contributor.received_cents}
                   <div class="contributor-row">
-                    <span class="avatar"
-                      >{contributor.name.slice(0, 2).toUpperCase()}</span
-                    >
+                    <span class="avatar">{contributor.name.slice(0, 2).toUpperCase()}</span>
                     <div class="contributor-main">
-                      <strong>{contributor.name}</strong><small
-                        >Pagou {money(contributor.paid_cents)} · Responsabilidade
-                        {money(contributor.responsibility_cents)}</small
-                      >
-                    </div>
-                    <div
-                      class="contributor-balance"
-                      class:positive={contributor.balance_cents > 0}
-                      class:negative={contributor.balance_cents < 0}
-                    >
-                      <strong
-                        >{contributor.balance_cents > 0
-                          ? '+'
-                          : contributor.balance_cents < 0
-                            ? '−'
-                            : ''}{money(
-                          Math.abs(contributor.balance_cents),
-                        )}</strong
-                      ><small
-                        >{contributor.balance_cents > 0
-                          ? 'tem a receber'
-                          : contributor.balance_cents < 0
-                            ? 'tem a pagar'
-                            : 'equilibrado'}</small
-                      >
+                      <strong>{contributor.name}</strong>
+                      <dl class="contributor-totals">
+                        <div><dt>Cota total</dt><dd>{money(contributor.responsibility_cents)}</dd></div>
+                        <div><dt>Contribuição líquida</dt><dd>{money(covered)}</dd></div>
+                        <div
+                          class:positive={contributor.balance_cents > 0}
+                          class:negative={contributor.balance_cents < 0}
+                        >
+                          <dt>{contributor.balance_cents > 0 ? 'A receber' : 'Falta contribuir'}</dt>
+                          <dd>{money(Math.abs(contributor.balance_cents))}</dd>
+                        </div>
+                      </dl>
+                      <small>
+                        Pagou em contas {money(contributor.paid_cents)}
+                        {#if contributor.repassed_cents} · Repassou {money(contributor.repassed_cents)}{/if}
+                        {#if contributor.received_cents} · Recebeu {money(contributor.received_cents)}{/if}
+                      </small>
                     </div>
                   </div>
                 {/each}
               </div>
               <p class="form-hint">
-                <Icon name="info" size={14} /> O saldo compara quem pagou com a responsabilidade
-                rateada. A divisão inicial usa as rendas confirmadas do mês ou partes iguais.
+                <Icon name="info" size={14} /> A contribuição líquida soma as contas pagas e os repasses enviados, menos os repasses recebidos.
               </p>
             </section>
           {/if}

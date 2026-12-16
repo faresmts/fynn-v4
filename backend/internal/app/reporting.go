@@ -29,6 +29,8 @@ type ContributorTotal struct {
 	PaidCents           int64  `json:"paid_cents"`
 	ResponsibilityCents int64  `json:"responsibility_cents"`
 	BalanceCents        int64  `json:"balance_cents"`
+	RepassedCents       int64  `json:"repassed_cents"`
+	ReceivedCents       int64  `json:"received_cents"`
 }
 type HouseholdExpense struct {
 	Source           string          `json:"source"`
@@ -136,8 +138,20 @@ func householdBreakdownAt(tx *sql.Tx, u User, month string) ([]HouseholdExpense,
 			if p.UserID == x.OwnerID && x.Status == "paid" {
 				p.PaidCents += x.AmountCents
 			}
-			p.BalanceCents = p.PaidCents - p.ResponsibilityCents
 		}
+	}
+	// An acerto belongs to its reference month, even when the transfer happens later.
+	for i := range contributors {
+		p := &contributors[i]
+		e = tx.QueryRow(`SELECT
+			coalesce(sum(CASE WHEN sender_id=?1 THEN amount_cents ELSE 0 END),0),
+			coalesce(sum(CASE WHEN receiver_id=?1 THEN amount_cents ELSE 0 END),0)
+			FROM settlements WHERE household_id=?2 AND month=?3`, p.UserID, u.HouseholdID, month).
+			Scan(&p.RepassedCents, &p.ReceivedCents)
+		if e != nil {
+			return nil, nil, e
+		}
+		p.BalanceCents = p.PaidCents + p.RepassedCents - p.ReceivedCents - p.ResponsibilityCents
 	}
 	return costs, contributors, nil
 }

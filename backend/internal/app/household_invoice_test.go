@@ -87,3 +87,43 @@ func TestHouseholdInvoiceSplit(t *testing.T) {
 	totals(10001)
 	checkCards(0)
 }
+
+func TestHouseholdContributionIncludesSettlementsForReferenceMonth(t *testing.T) {
+	f := setup(t)
+	x := expense()
+	x.Visibility, x.Amount = "household", 602551
+	x.Date, x.DueDate, x.Competence = "2020-11-11", "2020-11-11", "2020-11"
+	x.PaidDate = &x.Date
+	id := f.create(x, "settlement-contribution-test")
+	if w := f.request("POST", "/api/v1/transactions/"+itoa(id)+"/split", map[string]any{
+		"version": 1, "mode": "custom", "custom_cents": map[string]int{"1": 404287, "2": 198264},
+	}, ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, payment := range []struct {
+		month       string
+		amountCents int
+	}{{"2020-11", 137049}, {"2020-12", 1000}} {
+		w := f.request("POST", "/api/v1/settlements", map[string]any{
+			"sender_id": 2, "receiver_id": 1, "amount_cents": payment.amountCents,
+			"month": payment.month, "settled_on": "2020-12-16",
+		}, "")
+		if w.Code != 201 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+
+	w := f.request("GET", "/api/v1/dashboard?context=household&month=2020-11", nil, "")
+	var result struct {
+		Contributors []ContributorTotal `json:"contributors"`
+		Totals       Totals             `json:"totals"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Contributors) != 2 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	receiver, sender := result.Contributors[0], result.Contributors[1]
+	if sender.ResponsibilityCents != 198264 || sender.RepassedCents != 137049 || sender.BalanceCents != -61215 ||
+		receiver.ReceivedCents != 137049 || receiver.BalanceCents != 61215 || result.Totals.Expense != 602551 {
+		t.Fatalf("incorrect contribution after settlement: %+v", result)
+	}
+}

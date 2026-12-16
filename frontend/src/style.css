@@ -1155,14 +1155,19 @@ input[type='file'] { padding:10px; }
 .contributor-main small {
   margin-top: 5px;
 }
-.contributor-balance {
-  text-align: right;
+.contributor-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 8px 0 0;
 }
-.contributor-balance strong {
-  font-size: 13px;
+.contributor-totals dt {
+  font-size: 11px;
+  color: var(--muted);
 }
-.contributor-balance small {
-  margin-top: 4px;
+.contributor-totals dd {
+  margin: 2px 0 0;
+  font-weight: 700;
 }
 .income-grid {
   display: grid;
