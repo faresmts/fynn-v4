@@ -2,6 +2,12 @@
   let { name, size = 20 }: { name: string; size?: number } = $props();
   const paths: Record<string, string> = {
     fuel: 'M3 21h11M5 21V3h8v18M5 10h8m0 3h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0V9l-4-4',
+    receipt: 'M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8m-8 4h8m-8 4h4',
+    drop: 'M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13zM8 15a4 4 0 0 0 4 4',
+    bolt: 'M13 2 4 14h7l-1 8 10-12h-7z',
+    wifi: 'M3 9a14 14 0 0 1 18 0M6 13a9 9 0 0 1 12 0m-9 4a4 4 0 0 1 6 0m-3 4h.01',
+    external: 'M14 4h6v6m0-6-9 9m6 0v7H4V7h7',
+    copy: 'M9 9h11v11H9zM15 5V4H4v11h2',
     credit: 'M3 6h18v12H3zM3 10h18M7 15h3',
     grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
     arrows: 'M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4',

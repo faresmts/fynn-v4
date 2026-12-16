@@ -10,6 +10,7 @@
   import Financings from './lib/Financings.svelte';
   import CashForecast from './lib/CashForecast.svelte';
   import PlanningAnalysis from './lib/PlanningAnalysis.svelte';
+  import UtilityAccounts from './lib/UtilityAccounts.svelte';
   import type {
     User,
     Account,
@@ -127,6 +128,7 @@
     { id: 'transactions', name: 'Transações', icon: 'arrows' },
     { id: 'cards', name: 'Meus cartões', icon: 'wallet' },
     { id: 'accounts', name: 'Minhas contas', icon: 'wallet' },
+    { id: 'utilities', name: 'Contas de consumo', icon: 'receipt' },
     { id: 'recurring', name: 'Recorrências', icon: 'repeat' },
     { id: 'household', name: 'Nossa casa', icon: 'home' },
     { id: 'planning', name: 'Metas e planejamento', icon: 'spark' },
@@ -532,7 +534,8 @@
     categoryFilter = 'all';
     accountFilter = 'all';
     if (id === 'household') context = 'household';
-    else if (id === 'cards' || id === 'accounts' || id === 'recurring') context = 'personal';
+    else if (id === 'cards' || id === 'accounts' || id === 'recurring' || id === 'utilities') context = 'personal';
+    if (id === 'utilities') return;
     void load();
   }
   function changeMonth(delta: number) {
@@ -1001,7 +1004,7 @@
                 {#if page === 'overview'}<p>Olá, {user.name.split(' ')[0]}. Acompanhe suas finanças do mês.</p>{/if}
               </BlurFade>{/key}
             </div>
-          {#if page !== 'settings' && page !== 'cards' && page !== 'fuel' && page !== 'financings'}<button
+          {#if page !== 'settings' && page !== 'cards' && page !== 'fuel' && page !== 'financings' && page !== 'utilities'}<button
               class="primary page-create"
               aria-label={page === 'accounts' ? 'Nova conta' : page === 'recurring' ? 'Nova recorrência' : 'Novo lançamento'}
               onclick={() =>
@@ -1033,7 +1036,7 @@
               onclick={load}>Tentar novamente</button
             >
           </div>{/if}
-        {#if page !== 'settings' && page !== 'accounts' && !selectedCard && page !== 'financings'}<div class="toolbar">
+        {#if page !== 'settings' && page !== 'accounts' && !selectedCard && page !== 'financings' && page !== 'utilities'}<div class="toolbar">
             {#if page === 'fuel'}<span>Mês da previsão</span>{:else if page !== 'recurring' && page !== 'cards'}
               <ContextTabs value={context} onChange={(next) => {
                 context = next;
@@ -1922,6 +1925,7 @@
             </form>
           </section>
         {/if}
+        {#if page === 'utilities'}<UtilityAccounts {api} />{/if}
         {#if page === 'accounts'}<div class="account-grid">
             {#each accounts as a, i}<article class="panel account-card">
                 <div class="account-top">

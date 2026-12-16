@@ -93,3 +93,9 @@ Executar testes e backup verificado antes de migrar. Guardar release anterior e 
 **Assistente local.** Opcionalmente, defina `MF_OLLAMA_MODEL` com o nome de um modelo instalado no Ollama. O processo precisa estar disponível em `127.0.0.1:11434`. O modelo ajuda a identificar a intenção da pergunta. A aplicação calcula os valores e gera a resposta. [API de chat do Ollama](https://docs.ollama.com/api/chat)
 
 **Telegram.** Configure `MF_TELEGRAM_WEBHOOK_SECRET` (24 a 256 caracteres aceitos pelo Telegram), `MF_TELEGRAM_CHAT_ID` (ID do chat privado) e `MF_TELEGRAM_OWNER_EMAIL` (conta proprietária no Fynn). Registre o webhook HTTPS em `/api/v1/integrations/telegram` com o mesmo `secret_token` e o tipo de atualização `message`. A rota responde a `/saldo`, `/compromissos`, `/risco` e `/metas` somente para o chat privado vinculado. Esses comandos enviam números financeiros desse proprietário ao Telegram. A integração fica desativada na demonstração. [Documentação do webhook do Telegram](https://core.telegram.org/bots/api#setwebhook)
+
+## Acesso a contas de consumo
+
+A página **Contas de consumo** usa um arquivo de configuração separado para os dados de acesso dos portais. Em produção, o caminho padrão é `/etc/meu-financeiro-contas.json`. Para testes ou ambientes com outro caminho, configure `MF_UTILITY_CREDENTIALS_FILE`. Mantenha o arquivo com proprietário `root`, grupo `financeiro` e modo `0640`.
+
+O JSON define o titular com `owner_id` e `household_id`. Os campos dos portais são `water.enrollment`, `water.cpf`, `power.email`, `internet.username` e `internet.password`. Use strings para preservar zeros à esquerda. A API entrega os dados de um portal por vez, após solicitação autenticada do titular na implantação HTTPS.

@@ -24,6 +24,7 @@ func (a *App) Handler(frontend string) http.Handler {
 	m.HandleFunc("GET /api/v1/me", a.authenticated(func(w http.ResponseWriter, r *http.Request, u User) { reply(w, 200, u) }))
 	m.HandleFunc("GET /api/v1/accounts", a.authenticated(a.accounts))
 	m.HandleFunc("POST /api/v1/accounts", a.authenticated(a.createAccount))
+	m.HandleFunc("POST /api/v1/utility-accounts/{service}/access", a.authenticated(a.utilityAccountAccess))
 	m.HandleFunc("GET /api/v1/cards", a.authenticated(a.cards))
 	m.HandleFunc("GET /api/v1/cards/{id}/invoice", a.authenticated(a.cardInvoice))
 	m.HandleFunc("POST /api/v1/cards/{id}/invoice/pay", a.authenticated(a.payInvoice))
