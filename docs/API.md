@@ -79,6 +79,8 @@ Em `/recurring-rules`, `type` aceita `expense` ou `income` e `frequency` aceita 
 | PUT | `/financings/{id}/schedule` | Associa `first_due_date` e `account_id` ao contrato. Pagamentos posteriores passam a movimentar essa conta. |
 | PUT | `/goals/{id}/plan` | Define `deadline` e `priority` de 0 a 10. |
 
+Em meses sem entrada programada, a projeção inclui a renda de referência confirmada do próprio usuário no rateio. No mês corrente, usa a referência do próprio mês e desconta o recebido. Nos meses seguintes, usa a confirmação mais recente a partir do mês anterior à data-base. Essas entradas aparecem no fim da competência e não definem o dia da próxima renda.
+
 A projeção aceita `estimates=1` para somar as estimativas líquidas dos valores realizados e compromissos já categorizados. O valor residual entra no último dia do mês. Provisões sem vínculo entram como despesas previstas. As vinculadas usam o lançamento pendente e deduzem a reserva uma única vez dentro da janela do orçamento. Os planos de metas distribuem a sobra mensal por prioridade e prazo. O campo `health` informa saldo em 90 dias quando o horizonte cobre a data e indicadores para o próximo mês.
 
 A simulação recebe `starts_on`, `kind`, `total_cents` e `periods`. Aceita ainda `down_payment_cents`, `card_id`, `monthly_stress_cents`, `include_fuel` e `use_estimates`. Para consumo, `total_cents` é o preço por unidade e `quantity_thousandths` é a quantidade em milésimos. Por exemplo, 12,5 kWh são `12500`. Na perda de renda, `total_cents=0` zera os recebimentos no período. O Monte Carlo usa uma variação mensal uniforme limitada pelo valor informado.

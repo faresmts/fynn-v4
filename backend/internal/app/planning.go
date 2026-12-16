@@ -103,6 +103,11 @@ func projectCashWithEstimates(tx *sql.Tx, u User, asOf time.Time, months int, us
 		return cashForecast{}, err
 	}
 	events = append(events, recurring...)
+	income, err := projectReferenceIncome(tx, u, asOf, startMonth, end, events)
+	if err != nil {
+		return cashForecast{}, err
+	}
+	events = append(events, income...)
 	financing, unscheduled, err := projectFinancing(tx, u, end)
 	if err != nil {
 		return cashForecast{}, err
@@ -158,7 +163,7 @@ func calculateCash(opening int64, events []plannedEvent, reserves []provision, a
 			day.Expense += event.Amount
 		} else {
 			day.Income += event.Amount
-			if result.NextIncome == "" {
+			if result.NextIncome == "" && event.Source != "income_reference" {
 				result.NextIncome = event.CashDate
 				result.BudgetThrough = event.CashDate
 			}
