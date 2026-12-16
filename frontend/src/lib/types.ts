@@ -160,7 +160,7 @@ export type CashForecast = {
   days: ProjectedPeriod[];
   months: ProjectedPeriod[];
   events: {
-    source: 'transaction' | 'recurring' | 'invoice' | 'financing' | 'provision' | 'estimate' | 'income_reference';
+    source: 'transaction' | 'recurring' | 'invoice' | 'financing' | 'provision' | 'estimate';
     source_id: number;
     kind: 'income' | 'expense';
     description: string;
