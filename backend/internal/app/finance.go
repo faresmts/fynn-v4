@@ -266,7 +266,7 @@ func (a *App) createTransaction(w http.ResponseWriter, r *http.Request, u User) 
 	reply(w, 201, map[string]int64{"id": id})
 }
 
-const transactionSelect = `SELECT t.id,t.type,t.description,t.amount_cents,t.expected_cents,t.account_id,t.destination_id,t.category_id,t.date,t.competence,t.due_date,t.status,t.paid_date,t.visibility,t.recurring_rule_id,t.version,CASE WHEN i.id IS NOT NULL THEN 'Pagamento de fatura' ELSE COALESCE(c.name,'Transferência') END,a.name,t.owner_id,i.id IS NOT NULL FROM transactions t JOIN accounts a ON a.id=t.account_id LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN card_invoices i ON i.payment_transaction_id=t.id `
+const transactionSelect = `SELECT t.id,t.type,t.description,t.amount_cents,t.expected_cents,t.account_id,t.destination_id,t.category_id,t.date,t.competence,t.due_date,t.status,t.paid_date,t.visibility,t.recurring_rule_id,t.version,CASE WHEN i.id IS NOT NULL THEN 'Pagamento de fatura' WHEN EXISTS(SELECT 1 FROM savings_jars j WHERE j.account_id=t.destination_id) THEN 'Aporte' ELSE COALESCE(c.name,'Transferência') END,a.name,t.owner_id,i.id IS NOT NULL FROM transactions t JOIN accounts a ON a.id=t.account_id LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN card_invoices i ON i.payment_transaction_id=t.id `
 
 func (a *App) transactionList(u User, month, context string) ([]Transaction, error) {
 	var shares map[int64]int64
@@ -415,6 +415,17 @@ func (a *App) updateTransaction(w http.ResponseWriter, r *http.Request, u User) 
 		}
 		_, e = tx.Exec("UPDATE transactions SET amount_cents=?,description=?,version=version+1 WHERE id=?", x.Amount, strings.TrimSpace(x.Description), id)
 	case "share":
+		var deposit bool
+		e = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM transactions t JOIN savings_jars j
+			ON j.account_id=t.destination_id WHERE t.id=?)`, id).Scan(&deposit)
+		if e != nil {
+			fail(w, 500, "Não foi possível conferir o lançamento.")
+			return
+		}
+		if deposit {
+			fail(w, 400, "Aportes para cofrinhos são pessoais.")
+			return
+		}
 		_, e = tx.Exec("UPDATE transactions SET visibility='household',version=version+1 WHERE id=? AND visibility='private'", id)
 	case "unshare":
 		_, e = tx.Exec("UPDATE transactions SET visibility='private',version=version+1 WHERE id=? AND visibility='household'", id)

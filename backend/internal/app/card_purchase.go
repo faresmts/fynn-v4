@@ -99,8 +99,8 @@ func (a *App) createCardPurchase(w http.ResponseWriter, r *http.Request, u User)
 		if int64(i) < in.Total%int64(in.Installments) {
 			share++
 		}
-		if _, err = tx.Exec(`INSERT INTO card_installments(invoice_id,description,purchase_date,installment_no,installment_total,amount_cents,category_id)
-VALUES (?,?,?,?,?,?,nullif(?,0))`, invoice, in.Description, in.Date, i+1, in.Installments, share, in.CategoryID); err != nil {
+		if _, err = tx.Exec(`INSERT INTO card_installments(invoice_id,description,purchase_date,installment_no,installment_total,amount_cents,category_id,series_key)
+VALUES (?,?,?,?,?,?,nullif(?,0),?)`, invoice, in.Description, in.Date, i+1, in.Installments, share, in.CategoryID, key); err != nil {
 			fail(w, 409, "Não foi possível gravar as parcelas. Confira se a compra já foi cadastrada.")
 			return
 		}

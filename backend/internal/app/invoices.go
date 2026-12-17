@@ -49,6 +49,7 @@ type statementLine struct {
 	Shared           bool   `json:"shared"`
 	InstallmentNo    *int64 `json:"installment_no"`
 	InstallmentTotal *int64 `json:"installment_total"`
+	Subscription     bool   `json:"subscription"`
 }
 
 type statement struct {
@@ -88,8 +89,9 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 		return s, name, err
 	}
 	s.Status = status.String
-	rows, err := tx.Query(`SELECT l.id,EXISTS(SELECT 1 FROM shared_invoice_lines s WHERE s.line_id=l.id),l.purchase_date,l.description,l.amount_cents,coalesce(t.status,'pending'),l.installment_no,l.installment_total,l.category_id
+	rows, err := tx.Query(`SELECT l.id,EXISTS(SELECT 1 FROM shared_invoice_lines s WHERE s.line_id=l.id),l.purchase_date,l.description,l.amount_cents,coalesce(t.status,'pending'),l.installment_no,l.installment_total,l.category_id,coalesce(l.subscription,lower(trim(k.name)) IN ('assinatura','assinaturas'),0)
  FROM card_installments l JOIN card_invoices i ON i.id=l.invoice_id LEFT JOIN transactions t ON t.id=l.transaction_id
+ LEFT JOIN categories k ON k.id=l.category_id
  WHERE i.card_id=? AND i.reference_month=? AND coalesce(t.status,'pending')!='cancelled' ORDER BY l.purchase_date,l.id`, card, month)
 	if err != nil {
 		return s, name, err
@@ -98,7 +100,7 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 	for rows.Next() {
 		var line statementLine
 		var previousStatus string
-		if err := rows.Scan(&line.ID, &line.Shared, &line.Date, &line.Description, &line.Amount, &previousStatus, &line.InstallmentNo, &line.InstallmentTotal, &line.CategoryID); err != nil {
+		if err := rows.Scan(&line.ID, &line.Shared, &line.Date, &line.Description, &line.Amount, &previousStatus, &line.InstallmentNo, &line.InstallmentTotal, &line.CategoryID, &line.Subscription); err != nil {
 			return s, name, err
 		}
 		s.Lines = append(s.Lines, line)
@@ -108,6 +110,36 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 		}
 	}
 	return s, name, rows.Err()
+}
+
+func (a *App) setInvoiceSubscription(w http.ResponseWriter, r *http.Request, u User) {
+	var input struct {
+		Subscription *bool `json:"subscription"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Subscription == nil {
+		fail(w, 400, "Informe se o gasto é uma assinatura.")
+		return
+	}
+	var id int64
+	err := a.DB.QueryRowContext(r.Context(), `UPDATE card_installments SET subscription=?
+ WHERE id=? AND invoice_id IN (
+  SELECT i.id FROM card_invoices i JOIN cards c ON c.id=i.card_id
+  WHERE c.owner_id=? AND c.household_id=? AND c.active=1 AND i.status!='cancelled'
+ ) AND NOT EXISTS (
+  SELECT 1 FROM transactions t WHERE t.id=card_installments.transaction_id AND t.status='cancelled'
+ ) RETURNING id`, *input.Subscription, r.PathValue("id"), u.ID, u.HouseholdID).Scan(&id)
+	if err == sql.ErrNoRows {
+		fail(w, 404, "Item da fatura não encontrado.")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "Não foi possível salvar a assinatura.")
+		return
+	}
+	reply(w, 200, map[string]bool{"ok": true})
 }
 
 func (a *App) setInvoiceInstallment(w http.ResponseWriter, r *http.Request, u User) {

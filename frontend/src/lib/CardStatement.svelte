@@ -5,6 +5,7 @@
   type StatementLine = {
     id: number; shared: boolean; date: string; description: string; amount_cents: number;
     category_id: number | null;
+    subscription: boolean;
     installment_no: number | null; installment_total: number | null;
   };
   type Statement = {
@@ -108,6 +109,20 @@
     } catch (e) { error = (e as Error).message; }
     finally { sharingLine = null; busy = false; }
   }
+  async function toggleSubscription(line: StatementLine) {
+    if (busy) return;
+    busy = true;
+    error = feedback = '';
+    try {
+      await api(`/invoice-lines/${line.id}/subscription`, 'PUT', { subscription: !line.subscription });
+      await refresh();
+      if (!error) feedback = line.subscription ? 'Assinatura desmarcada.' : 'Gasto marcado como assinatura.';
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
   async function pay() {
     if (busy || !statement?.due_cents || !selectedAccount) return;
     busy = paying = true;
@@ -152,7 +167,10 @@
       <div class="statement-table"><table>
         <thead><tr><th>Data da compra</th><th>Estabelecimento</th><th aria-sort={categoryOrder === 'date' ? undefined : categoryOrder === 'category-asc' ? 'ascending' : 'descending'}>Categoria</th><th>Valor</th><th>Parcela</th><th>Nossa casa</th></tr></thead>
         <tbody>{#each visibleLines as line (line.id)}<tr><td>{line.date.split('-').reverse().join('/')}</td>
-          <td>{line.description}</td><td>{categoryName(line.category_id)}</td><td>{money(line.amount_cents)}</td>
+          <td>{line.description}
+            <small><button class="text-button" aria-pressed={line.subscription} disabled={busy || statement.status === 'cancelled'}
+              onclick={() => toggleSubscription(line)}>{line.subscription ? 'Assinatura · remover' : 'Marcar assinatura'}</button></small>
+          </td><td>{categoryName(line.category_id)}</td><td>{money(line.amount_cents)}</td>
           <td>
             {#if line.installment_no && line.installment_total && line.installment_total > 1}
               <strong>{line.installment_no} de {line.installment_total}</strong>

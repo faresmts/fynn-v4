@@ -97,7 +97,8 @@ func (a *App) deleteSource(r *http.Request, u User, id int64, card bool) error {
 				AND NOT EXISTS (SELECT 1 FROM transactions WHERE account_id=?1 OR destination_id=?1)
 				AND NOT EXISTS (SELECT 1 FROM cards WHERE clearing_account_id=?1)
 				AND NOT EXISTS (SELECT 1 FROM recurring_rules WHERE account_id=?1)
-				AND NOT EXISTS (SELECT 1 FROM financings WHERE account_id=?1)`, clearing.Int64)
+				AND NOT EXISTS (SELECT 1 FROM financings WHERE account_id=?1)
+				AND NOT EXISTS (SELECT 1 FROM savings_jars WHERE account_id=?1)`, clearing.Int64)
 		}
 	} else {
 		for _, query := range []string{

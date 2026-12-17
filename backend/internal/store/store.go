@@ -27,7 +27,7 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if version > 14 {
+	if version > 15 {
 		db.Close()
 		return nil, fmt.Errorf("unsupported schema version %d", version)
 	}
@@ -447,6 +447,36 @@ PRAGMA user_version=13;`)
 		_, e = tx.Exec(`
 ALTER TABLE recurring_rules ADD COLUMN shared INTEGER NOT NULL DEFAULT 0 CHECK(shared IN (0,1));
 PRAGMA user_version=14;`)
+		if e != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version <= 14 {
+		tx, e := db.Begin()
+		if e != nil {
+			db.Close()
+			return nil, e
+		}
+		_, e = tx.Exec(`
+ALTER TABLE card_installments ADD COLUMN subscription INTEGER CHECK(subscription IN (0,1));
+ALTER TABLE card_installments ADD COLUMN series_key TEXT;
+CREATE TABLE savings_jars(
+ id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('jar','investment','manual')),
+ account_id INTEGER UNIQUE REFERENCES accounts(id)
+);
+CREATE TABLE savings_snapshots(
+ jar_id INTEGER NOT NULL REFERENCES savings_jars(id),
+ month TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>=0),
+ PRIMARY KEY(jar_id,month)
+);
+PRAGMA user_version=15;`)
 		if e != nil {
 			tx.Rollback()
 			db.Close()

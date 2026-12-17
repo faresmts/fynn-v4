@@ -149,24 +149,63 @@ func (a *App) shareInvoiceLine(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, 404, "Compra não encontrada.")
 		return
 	}
-	// The reference never posts a transaction. Repeated requests preserve any saved split.
-	res, e := a.DB.Exec(`INSERT INTO shared_invoice_lines(line_id)
- SELECT l.id FROM card_installments l JOIN card_invoices i ON i.id=l.invoice_id JOIN cards c ON c.id=i.card_id
- WHERE l.id=? AND c.owner_id=? AND c.household_id=? AND i.status!='cancelled'
- ON CONFLICT(line_id) DO NOTHING`, id, u.ID, u.HouseholdID)
+	tx, e := a.DB.BeginTx(r.Context(), nil)
 	if e != nil {
 		fail(w, 500, "Falha ao compartilhar a compra.")
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		var shared bool
-		e = a.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM household_costs WHERE source='invoice' AND id=? AND owner_id=? AND household_id=?)", id, u.ID, u.HouseholdID).Scan(&shared)
-		if e != nil || !shared {
-			fail(w, 404, "Compra não encontrada.")
-			return
+	defer tx.Rollback()
+	var month string
+	var amount int64
+	e = tx.QueryRow(`SELECT i.reference_month,l.amount_cents FROM card_installments l
+ JOIN card_invoices i ON i.id=l.invoice_id JOIN cards c ON c.id=i.card_id
+ LEFT JOIN transactions t ON t.id=l.transaction_id
+ WHERE l.id=? AND c.owner_id=? AND c.household_id=? AND i.status!='cancelled'
+ AND coalesce(t.status,'pending')!='cancelled'`, id, u.ID, u.HouseholdID).Scan(&month, &amount)
+	if e == sql.ErrNoRows {
+		fail(w, 404, "Compra não encontrada.")
+		return
+	}
+	var created sql.Result
+	if e == nil {
+		created, e = tx.Exec("INSERT INTO shared_invoice_lines(line_id) VALUES(?) ON CONFLICT(line_id) DO NOTHING", id)
+	}
+	if e == nil {
+		n, _ := created.RowsAffected()
+		if n > 0 {
+			e = freezeInvoiceShare(tx, u, id, month, amount)
 		}
 	}
+	if e == nil {
+		e = tx.Commit()
+	}
+	if e != nil {
+		fail(w, 500, "Falha ao compartilhar a compra.")
+		return
+	}
 	reply(w, 200, map[string]bool{"shared": true})
+}
+
+func freezeInvoiceShare(tx *sql.Tx, u User, id int64, month string, amount int64) error {
+	people, err := residents(tx, u, month)
+	if err != nil {
+		return err
+	}
+	mode := "monthly_income_ratio"
+	shares, err := allocateSplit(amount, people, mode, nil)
+	if err != nil {
+		mode = "equal"
+		shares, err = allocateSplit(amount, people, mode, nil)
+	}
+	if err != nil {
+		return err
+	}
+	for userID, cents := range shares {
+		if _, err = tx.Exec("INSERT INTO invoice_line_shares(line_id,participant_id,share_cents,basis) VALUES(?,?,?,?)", id, userID, cents, mode); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type resident struct {

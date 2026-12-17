@@ -8,8 +8,9 @@
   import CardStatement from './lib/CardStatement.svelte';
   import FuelForecast from './lib/FuelForecast.svelte';
   import Financings from './lib/Financings.svelte';
-  import CashForecast from './lib/CashForecast.svelte';
-  import PlanningAnalysis from './lib/PlanningAnalysis.svelte';
+  import CashForecastPanel from './lib/CashForecast.svelte';
+  import Savings from './lib/Savings.svelte';
+  import MonthlyChart from './lib/ui/MonthlyChart.svelte';
   import UtilityAccounts from './lib/UtilityAccounts.svelte';
   import type {
     User,
@@ -17,6 +18,7 @@
     Category,
     Transaction,
     Dashboard,
+    CashForecast,
     Rule,
     IncomeSnapshot,
     SharingSummary,
@@ -131,6 +133,7 @@
     { id: 'utilities', name: 'Contas de consumo', icon: 'receipt' },
     { id: 'recurring', name: 'Recorrências', icon: 'repeat' },
     { id: 'household', name: 'Nossa casa', icon: 'home' },
+    { id: 'savings', name: 'Cofrinhos', icon: 'wallet' },
     { id: 'planning', name: 'Metas e planejamento', icon: 'spark' },
     { id: 'fuel', name: 'Combustível', icon: 'fuel' },
     { id: 'financings', name: 'Financiamentos', icon: 'bank' },
@@ -166,15 +169,21 @@
     ),
   );
   const categoryTotal = $derived(dashboard?.categories.reduce((sum, category) => sum + category.amount_cents, 0) ?? 0);
-  const maxChart = $derived(
-    Math.max(
-      1,
-      ...(dashboard?.history.flatMap((h) => [
-        h.income_cents,
-        h.expense_cents,
-      ]) || []),
-    ),
-  );
+  let spendingProjection = $state<CashForecast | null>(null);
+  let projectionError = $state(false);
+  $effect(() => {
+    if (!dashboard || context !== 'personal' || (page !== 'overview' && page !== 'reports')) {
+      spendingProjection = null;
+      return;
+    }
+    let current = true;
+    spendingProjection = null;
+    projectionError = false;
+    api<CashForecast>('/planning/projection').then(data => {
+      if (current) spendingProjection = data;
+    }).catch(() => { if (current) projectionError = true; });
+    return () => { current = false; };
+  });
   const money = (n: number | null | undefined) =>
     hidden
       ? '••••••'
@@ -1025,7 +1034,7 @@
                 {#if page === 'overview'}<p>Olá, {user.name.split(' ')[0]}. Acompanhe suas finanças do mês.</p>{/if}
               </BlurFade>{/key}
             </div>
-          {#if page !== 'settings' && page !== 'cards' && page !== 'fuel' && page !== 'financings' && page !== 'utilities'}<button
+          {#if page !== 'savings' && page !== 'settings' && page !== 'cards' && page !== 'fuel' && page !== 'financings' && page !== 'utilities'}<button
               class="primary page-create"
               aria-label={page === 'accounts' ? 'Nova conta' : page === 'recurring' ? 'Nova recorrência' : 'Novo lançamento'}
               onclick={() =>
@@ -1057,7 +1066,7 @@
               onclick={load}>Tentar novamente</button
             >
           </div>{/if}
-        {#if page !== 'settings' && page !== 'accounts' && !selectedCard && page !== 'financings' && page !== 'utilities'}<div class="toolbar">
+        {#if page !== 'planning' && page !== 'savings' && page !== 'settings' && page !== 'accounts' && !selectedCard && page !== 'financings' && page !== 'utilities'}<div class="toolbar">
             {#if page === 'fuel'}<span>Mês da previsão</span>{:else if page !== 'recurring' && page !== 'cards'}
               <ContextTabs value={context} onChange={(next) => {
                 context = next;
@@ -1445,47 +1454,20 @@
               <div class="panel-heading">
                 <div>
                   <h2>Receitas e despesas</h2>
-                  <p>Receitas e despesas realizadas · competência</p>
-                </div>
-                <span class="subtle-pill">Últimos 6 meses</span>
-              </div>
-              <div class="chart-legend">
-                <span><i class="green"></i>Receitas</span><span
-                  ><i class="expense-key"></i>Despesas</span
-                >
-              </div>
-              <div class="bar-chart">
-                <div class="chart-axis">
-                  {#each [1, 0.75, 0.5, 0.25, 0] as level}<span
-                      >{hidden
-                        ? '•••'
-                        : money(Math.round(maxChart * level))}</span
-                    >{/each}
-                </div>
-                <div class="chart-plot">
-                  <div class="gridlines">
-                    <i></i><i></i><i></i><i></i><i></i>
-                  </div>
-                  {#each dashboard.history as h}<div
-                      class="bar-group"
-                      class:current={h.month === month}
-                    >
-                      <div class="bars">
-                        <div
-                          class="bar income"
-                          style:height={`${(h.income_cents / maxChart) * 100}%`}
-                          title={`Receitas: ${money(h.income_cents)}`}
-                        ></div>
-                        <div
-                          class="bar expense"
-                          style:height={`${(h.expense_cents / maxChart) * 100}%`}
-                          title={`Despesas: ${money(h.expense_cents)}`}
-                        ></div>
-                      </div>
-                      <span>{shortMonth(h.month)}</span>
-                    </div>{/each}
+                  <p>{context === 'personal' ? 'Histórico por competência e previsão dos próximos meses' : 'Histórico por competência'}</p>
                 </div>
               </div>
+              <MonthlyChart {money} periods={[
+                ...dashboard.history.filter(period =>
+                  !spendingProjection || period.month <= spendingProjection.as_of.slice(0, 7)
+                ).map(period => ({
+                  label: monthLabel(period.month), income: period.income_cents, expense: period.expense_cents,
+                })),
+                ...(spendingProjection?.months ?? []).slice(1).map(period => ({
+                  label: monthLabel(period.date), income: period.income_cents, expense: period.expense_cents, projected: true,
+                })),
+              ]} />
+              {#if projectionError}<p class="form-hint">A projeção está indisponível no momento.</p>{/if}
               <details class="chart-data">
                 <summary>Ver dados do gráfico</summary>
                 <table>
@@ -1721,7 +1703,7 @@
                 ><option value="all">Todos os tipos</option><option
                   value="income">Receitas</option
                 ><option value="expense">Despesas</option><option
-                  value="transfer">Transferências</option
+                  value="transfer">Transferências e aportes</option
                 ></select
               ><select aria-label="Estado" bind:value={stateFilter}
                 ><option value="all">Todos os status</option><option
@@ -1793,7 +1775,7 @@
                         class:positive={t.type === 'income'}
                         >{t.type === 'income'
                           ? '+'
-                          : t.type === 'expense' || t.invoice_payment
+                          : t.type === 'expense' || t.invoice_payment || t.category === 'Aporte'
                             ? '−'
                             : ''}
                         {money(t.personal_share_cents ?? t.amount_cents)}{#if t.personal_share_cents !== undefined}<small>Sua parte · Total da casa: {money(t.amount_cents)}</small>{:else if t.expected_cents !== t.amount_cents}<small
@@ -1819,7 +1801,7 @@
                                 title="Visualizar e aplicar rateio"
                                 onclick={() => openModal('split', t)}
                                 ><Icon name="chart" size={16} /></button
-                              >{/if}<button
+                              >{/if}{#if t.category !== 'Aporte'}<button
                               class="icon-button"
                               aria-label={`${t.visibility === 'private' ? 'Compartilhar' : 'Remover compartilhamento'} ${t.description}`}
                               title={t.visibility === 'private'
@@ -1832,7 +1814,7 @@
                                     : 'unshare',
                                   t,
                                 )}><Icon name="home" size={16} /></button
-                            ><button
+                            >{/if}<button
                               class="icon-button"
                               aria-label={`Cancelar ${t.description}`}
                               title="Cancelar lançamento"
@@ -2063,9 +2045,9 @@
           </div>{/if}
         {#if page === 'fuel' && month}{#key month}<FuelForecast {month} {api} {money} />{/key}{/if}
         {#if page === 'financings'}<Financings {api} {money} {cents} {accounts} />{/if}
+        {#if page === 'savings'}<Savings {api} {accounts} {money} {cents} {monthLabel} today={dateToday} onChanged={load} />{/if}
         {#if page === 'planning'}
-          <CashForecast {api} {money} {cents} {dashboard} {hidden} {monthLabel} />
-          <PlanningAnalysis {api} {money} {cents} {monthLabel} {dateToday} {cards} {hidden} />
+          <CashForecastPanel {api} {money} {cents} {dashboard} {monthLabel} />
           <div class="planning-grid">
             <section class="panel">
               <div class="panel-heading">
