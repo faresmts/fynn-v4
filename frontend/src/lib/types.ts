@@ -17,6 +17,7 @@ export type Category = { id: number; name: string; type: string };
 export type Transaction = {
   personal_share_cents?: number;
   invoice_payment: boolean;
+  settlement_receipt: boolean;
   id: number;
   type: string;
   description: string;

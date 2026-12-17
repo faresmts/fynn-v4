@@ -105,7 +105,7 @@ func TestHouseholdContributionIncludesSettlementsForReferenceMonth(t *testing.T)
 		amountCents int
 	}{{"2020-11", 137049}, {"2020-12", 1000}} {
 		w := f.request("POST", "/api/v1/settlements", map[string]any{
-			"sender_id": 2, "receiver_id": 1, "amount_cents": payment.amountCents,
+			"sender_id": 2, "receiver_id": 1, "receiver_account_id": 1, "amount_cents": payment.amountCents,
 			"month": payment.month, "settled_on": "2020-12-16",
 		}, "")
 		if w.Code != 201 {

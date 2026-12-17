@@ -94,6 +94,25 @@
   let settlementReceiverId = $state<number | null>(null),
     settlementAmount = $state(''),
     settlementNote = $state('');
+  let settlementAccountId = $state<number | null>(null);
+  let settlementDate = $state(localToday());
+  let settlementAccounts = $state<Pick<Account, 'id' | 'name'>[]>([]);
+  let settlementAccountsLoading = $state(false);
+  let settlementAccountsError = $state('');
+  $effect(() => {
+    const receiver = settlementReceiverId;
+    settlementAccountId = null;
+    settlementAccounts = [];
+    settlementAccountsError = '';
+    settlementAccountsLoading = receiver !== null;
+    if (receiver === null) return;
+    let current = true;
+    api<Pick<Account, 'id' | 'name'>[]>(`/settlements/receivers/${receiver}/accounts`)
+      .then(accounts => { if (current) settlementAccounts = accounts; })
+      .catch(e => { if (current) settlementAccountsError = (e as Error).message; })
+      .finally(() => { if (current) settlementAccountsLoading = false; });
+    return () => { current = false; };
+  });
   let dialog: HTMLDialogElement;
   let modal = $state(''),
     selected = $state<(Pick<Transaction, 'id' | 'version' | 'amount_cents' | 'description'> &
@@ -530,22 +549,37 @@
     }
   }
   async function createSettlement() {
-    if (!settlementReceiverId || !user) return;
+    if (busy || !settlementReceiverId || !settlementAccountId || !user) return;
     busy = true;
     error = '';
     try {
       await api('/settlements', 'POST', {
         sender_id: user.id,
         receiver_id: settlementReceiverId,
+        receiver_account_id: settlementAccountId,
         amount_cents: cents(settlementAmount),
         month,
-        settled_on: dateToday,
+        settled_on: settlementDate,
         note: settlementNote,
       });
       settlementAmount = '';
       settlementNote = '';
       settlementReceiverId = null;
-      notice = 'Acerto registrado.';
+      notice = 'Acerto registrado e entrada lançada na conta de quem recebeu.';
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+  async function deleteSettlement(settlement: Settlement) {
+    if (busy || !window.confirm('Excluir este acerto e a entrada automática vinculada?')) return;
+    busy = true;
+    error = '';
+    try {
+      await api(`/settlements/${settlement.id}`, 'DELETE');
+      notice = 'Acerto excluído.';
       await load();
     } catch (e) {
       error = (e as Error).message;
@@ -1277,6 +1311,8 @@
                     ><small>{settlement.note || 'Acerto do mês'}</small>
                   </div>
                   <strong>{money(settlement.amount_cents)}</strong>
+                  <button class="icon-button" title="Excluir acerto" aria-label="Excluir acerto" disabled={busy}
+                    onclick={() => deleteSettlement(settlement)}><Icon name="trash" size={16} /></button>
                 </div>{/each}
             </section>
           {/if}
@@ -1286,8 +1322,7 @@
                 <div>
                   <h2>Registrar acerto</h2>
                   <p>
-                    Registre uma transferência entre moradores. Ela não altera
-                    as despesas da casa.
+                    O valor entra na conta selecionada na data do Pix. O acerto abate a contribuição no mês exibido.
                   </p>
                 </div>
                 <Icon name="arrows" />
@@ -1307,6 +1342,14 @@
                       >{/each}</select
                   ></label
                 >
+                <label>Conta de quem recebe<select bind:value={settlementAccountId} required
+                  disabled={!settlementReceiverId || settlementAccountsLoading || !settlementAccounts.length}>
+                  <option value={null} disabled>{settlementAccountsLoading ? 'Carregando contas…' : 'Selecione a conta do Pix'}</option>
+                  {#each settlementAccounts as account (account.id)}
+                    <option value={account.id}>{account.name}</option>
+                  {/each}
+                </select></label>
+                <label>Data do Pix<input type="date" bind:value={settlementDate} max={dateToday} required /></label>
                 <label
                   >Valor do acerto (R$)<input
                     bind:value={settlementAmount}
@@ -1322,10 +1365,15 @@
                     placeholder="Acerto das contas de novembro"
                   /></label
                 >
-                <button class="primary" disabled={busy || !settlementReceiverId}
+                <button class="primary" disabled={busy || !settlementReceiverId || !settlementAccountId}
                   ><Icon name="check" size={16} />Registrar acerto</button
                 >
               </form>
+              {#if settlementAccountsError}
+                <p class="form-error" role="alert">{settlementAccountsError}</p>
+              {:else if settlementReceiverId && !settlementAccountsLoading && !settlementAccounts.length}
+                <p class="form-hint">Quem recebeu precisa cadastrar uma conta para registrar o Pix.</p>
+              {/if}
             </section>
           {/if}
           <BentoGrid class="stats">
@@ -1783,7 +1831,7 @@
                           >{/if}</td
                       ><td
                         ><div class="row-actions">
-                          {#if t.owner_id === user.id && !t.invoice_payment && t.status !== 'cancelled'}{#if t.status === 'pending'}<button
+                          {#if t.owner_id === user.id && !t.invoice_payment && !t.settlement_receipt && t.status !== 'cancelled'}{#if t.status === 'pending'}<button
                                 class="icon-button"
                                 aria-label={`Pagar ${t.description}`}
                                 title="Confirmar pagamento"
