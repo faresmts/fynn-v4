@@ -7,6 +7,9 @@ import (
 	"meu-financeiro/internal/domain"
 	"net/http"
 	"strconv"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type cardMonthTotal struct {
@@ -41,8 +44,10 @@ func (a *App) cardMonthTotals(u User, month string) ([]cardMonthTotal, error) {
 
 type statementLine struct {
 	csvExpense
-	ID     int64 `json:"id"`
-	Shared bool  `json:"shared"`
+	ID               int64  `json:"id"`
+	Shared           bool   `json:"shared"`
+	InstallmentNo    *int64 `json:"installment_no"`
+	InstallmentTotal *int64 `json:"installment_total"`
 }
 
 type statement struct {
@@ -82,7 +87,7 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 		return s, name, err
 	}
 	s.Status = status.String
-	rows, err := tx.Query(`SELECT l.id,EXISTS(SELECT 1 FROM shared_invoice_lines s WHERE s.line_id=l.id),l.purchase_date,l.description,l.amount_cents,coalesce(t.status,'pending')
+	rows, err := tx.Query(`SELECT l.id,EXISTS(SELECT 1 FROM shared_invoice_lines s WHERE s.line_id=l.id),l.purchase_date,l.description,l.amount_cents,coalesce(t.status,'pending'),l.installment_no,l.installment_total
  FROM card_installments l JOIN card_invoices i ON i.id=l.invoice_id LEFT JOIN transactions t ON t.id=l.transaction_id
  WHERE i.card_id=? AND i.reference_month=? AND coalesce(t.status,'pending')!='cancelled' ORDER BY l.purchase_date,l.id`, card, month)
 	if err != nil {
@@ -92,7 +97,7 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 	for rows.Next() {
 		var line statementLine
 		var previousStatus string
-		if err := rows.Scan(&line.ID, &line.Shared, &line.Date, &line.Description, &line.Amount, &previousStatus); err != nil {
+		if err := rows.Scan(&line.ID, &line.Shared, &line.Date, &line.Description, &line.Amount, &previousStatus, &line.InstallmentNo, &line.InstallmentTotal); err != nil {
 			return s, name, err
 		}
 		s.Lines = append(s.Lines, line)
@@ -102,6 +107,48 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 		}
 	}
 	return s, name, rows.Err()
+}
+
+func (a *App) setInvoiceInstallment(w http.ResponseWriter, r *http.Request, u User) {
+	var input struct {
+		Current   *int `json:"current"`
+		Remaining *int `json:"remaining"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	var total *int
+	if input.Current != nil || input.Remaining != nil {
+		if input.Current == nil || input.Remaining == nil || *input.Current < 1 || *input.Current > 60 ||
+			*input.Remaining < 0 || *input.Remaining > 60-*input.Current || *input.Current+*input.Remaining < 2 {
+			fail(w, 400, "Informe a parcela atual e quantas faltam, com total de 2 a 60 parcelas.")
+			return
+		}
+		count := *input.Current + *input.Remaining
+		total = &count
+	}
+	var id int64
+	err := a.DB.QueryRowContext(r.Context(), `UPDATE card_installments SET installment_no=?,installment_total=?
+  WHERE id=? AND invoice_id IN (
+   SELECT i.id FROM card_invoices i JOIN cards c ON c.id=i.card_id
+   WHERE c.owner_id=? AND c.household_id=? AND c.active=1 AND i.status!='cancelled'
+  ) AND NOT EXISTS (
+   SELECT 1 FROM transactions t WHERE t.id=card_installments.transaction_id AND t.status='cancelled'
+  ) RETURNING id`, input.Current, total, r.PathValue("id"), u.ID, u.HouseholdID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "Item da fatura não encontrado.")
+		return
+	}
+	var constraint *sqlite.Error
+	if errors.As(err, &constraint) && constraint.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		fail(w, 409, "Já existe um item igual com esse número de parcela na fatura.")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "Não foi possível salvar a parcela.")
+		return
+	}
+	reply(w, 200, map[string]bool{"ok": true})
 }
 
 // The archived account is the card side of the transfer, outside the user's cash balances.

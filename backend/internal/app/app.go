@@ -58,6 +58,7 @@ func (a *App) Handler(frontend string) http.Handler {
 	m.HandleFunc("GET /api/v1/sharing/summary", a.authenticated(a.sharingSummary))
 	m.HandleFunc("POST /api/v1/transactions/{id}/split", a.authenticated(a.splitExpense("transaction")))
 	m.HandleFunc("POST /api/v1/invoice-lines/{id}/split", a.authenticated(a.splitExpense("invoice")))
+	m.HandleFunc("PUT /api/v1/invoice-lines/{id}/installment", a.authenticated(a.setInvoiceInstallment))
 	m.HandleFunc("POST /api/v1/invoice-lines/{id}/share", a.authenticated(a.shareInvoiceLine))
 	m.HandleFunc("GET /api/v1/settlements", a.authenticated(a.settlements))
 	m.HandleFunc("POST /api/v1/settlements", a.authenticated(a.createSettlement))

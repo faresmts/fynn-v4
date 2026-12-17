@@ -2,9 +2,13 @@
   import { onMount } from 'svelte';
   import InvoiceCSV from './InvoiceCSV.svelte';
   import type { Account, Category } from './types';
+  type StatementLine = {
+    id: number; shared: boolean; date: string; description: string; amount_cents: number;
+    installment_no: number | null; installment_total: number | null;
+  };
   type Statement = {
     month: string; status: string; total_cents: number; due_cents: number; due_date: string | null; closing_date: string | null;
-    lines: {id:number; shared:boolean; date:string; description:string; amount_cents:number}[];
+    lines: StatementLine[];
   };
   let {card, month, accounts, csrf, api, money, onChanged, categories}: {
     card:number; month:string; accounts: Account[]; csrf:string;
@@ -14,6 +18,38 @@
   } = $props();
   let statement = $state<Statement | null>(null), selectedAccount = $state('');
   let error = $state(''), busy = $state(false), feedback = $state('');
+  let editingLine = $state<StatementLine | null>(null);
+  let currentInstallment = $state<number | undefined>();
+  let remainingInstallments = $state<number | undefined>();
+  let paying = $state(false);
+
+  function editInstallment(line: StatementLine) {
+    const current = line.installment_no ?? 1;
+    currentInstallment = current;
+    remainingInstallments = Math.max(0, (line.installment_total ?? 2) - current);
+    editingLine = line;
+    error = feedback = '';
+  }
+
+  async function saveInstallment(remove = false) {
+    if (busy || !editingLine) return;
+    busy = true;
+    error = feedback = '';
+    try {
+      await api(`/invoice-lines/${editingLine.id}/installment`, 'PUT', {
+        current: remove ? null : currentInstallment,
+        remaining: remove ? null : remainingInstallments,
+      });
+      editingLine = null;
+      await refresh();
+      if (!error) feedback = remove ? 'Marcação de parcela removida.' : 'Parcela atualizada.';
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
   let sharingLine = $state<number | null>(null);
   async function refresh() {
     try {
@@ -37,7 +73,7 @@
   }
   async function pay() {
     if (busy || !statement?.due_cents || !selectedAccount) return;
-    busy = true;
+    busy = paying = true;
     error = '';
     try {
       await api('/cards/' + card + '/invoice/pay', 'POST', {
@@ -46,7 +82,7 @@
       feedback = 'Fatura paga. A transferência foi registrada em Transações.';
       await onChanged();
     } catch(e) { error = (e as Error).message; }
-    finally { await refresh(); busy = false; }
+    finally { await refresh(); busy = paying = false; }
   }
 </script>
 
@@ -62,9 +98,18 @@
     </div><strong>{money(statement.total_cents)}</strong></div>
     {#if statement.lines.length}
       <div class="statement-table"><table>
-        <thead><tr><th>Data da compra</th><th>Estabelecimento</th><th>Valor</th><th>Nossa casa</th></tr></thead>
-        <tbody>{#each statement.lines as line}<tr><td>{line.date.split('-').reverse().join('/')}</td>
-          <td>{line.description}</td><td>{money(line.amount_cents)}</td><td>
+        <thead><tr><th>Data da compra</th><th>Estabelecimento</th><th>Valor</th><th>Parcela</th><th>Nossa casa</th></tr></thead>
+        <tbody>{#each statement.lines as line (line.id)}<tr><td>{line.date.split('-').reverse().join('/')}</td>
+          <td>{line.description}</td><td>{money(line.amount_cents)}</td>
+          <td>
+            {#if line.installment_no && line.installment_total && line.installment_total > 1}
+              <strong>{line.installment_no} de {line.installment_total}</strong>
+              <small>Faltam {line.installment_total - line.installment_no}</small>
+            {/if}
+            <button class="text-button" disabled={busy || statement.status === 'cancelled'} onclick={() => editInstallment(line)}>
+              {line.installment_total && line.installment_total > 1 ? 'Editar parcela' : 'Marcar como parcela'}
+            </button>
+          </td><td>
             {#if line.shared}Compartilhado{:else}
               <button class="secondary small-button" disabled={busy} onclick={() => void share(line.id)}>
                 {sharingLine === line.id ? 'Compartilhando…' : 'Compartilhar'}
@@ -72,13 +117,27 @@
             {/if}
           </td></tr>{/each}</tbody>
       </table></div>
+      {#if editingLine}
+        <form class="installment-form" onsubmit={(event) => { event.preventDefault(); void saveInstallment(); }}>
+          <h3>Parcela de {editingLine.description}</h3>
+          <label>Parcela atual<input type="number" required min="1" max="60" step="1" bind:value={currentInstallment} disabled={busy} /></label>
+          <label>Parcelas restantes após esta<input type="number" required min="0" max={60 - (currentInstallment ?? 1)} step="1" bind:value={remainingInstallments} disabled={busy} /></label>
+          <div class="installment-actions">
+            <button class="primary" disabled={busy}>Salvar parcela</button>
+            <button type="button" class="secondary" disabled={busy} onclick={() => { editingLine = null; error = ''; }}>Cancelar</button>
+            {#if editingLine.installment_total && editingLine.installment_total > 1}
+              <button type="button" class="text-button" disabled={busy} onclick={() => void saveInstallment(true)}>Remover marcação</button>
+            {/if}
+          </div>
+        </form>
+      {/if}
       {#if statement.due_cents > 0}
         <form onsubmit={(e) => {e.preventDefault(); void pay();}}>
           <label>Conta de saída<select bind:value={selectedAccount} required disabled={busy}>
             <option value="">Escolha a conta</option>
             {#each accounts as a}<option value={String(a.id)}>{a.name}</option>{/each}
           </select></label>
-          <button class="primary" disabled={busy || !selectedAccount}>{busy && sharingLine === null ? 'Pagando…' : 'Pagar fatura'} · {money(statement.due_cents)}</button>
+          <button class="primary" disabled={busy || !selectedAccount}>{paying ? 'Pagando…' : 'Pagar fatura'} · {money(statement.due_cents)}</button>
         </form>
       {/if}
     {:else}<p>Nenhum gasto nesta fatura.</p>{/if}
@@ -90,4 +149,16 @@
 <style>
   .statement-table { max-height: 28rem; overflow: auto; }
   form { margin-top: 1rem; }
+  .installment-form {
+    padding: 1rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface-muted);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 12px;
+  }
+  .installment-form h3, .installment-actions { grid-column: 1 / -1; }
+  .installment-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 </style>

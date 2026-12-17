@@ -127,3 +127,48 @@ func TestHouseholdContributionIncludesSettlementsForReferenceMonth(t *testing.T)
 		t.Fatalf("incorrect contribution after settlement: %+v", result)
 	}
 }
+
+func TestSetInvoiceInstallment(t *testing.T) {
+	f := setup(t)
+	if _, err := f.db.Exec("INSERT INTO cards(id,household_id,owner_id,institution,name) VALUES(1,1,1,'picpay','A')"); err != nil {
+		t.Fatal(err)
+	}
+	month := today()[:7]
+	if _, err := f.db.Exec("INSERT INTO card_invoices(id,card_id,reference_month,due_date,total_cents) VALUES(1,1,?,?,1234)", month, today()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("INSERT INTO card_installments(id,invoice_id,description,purchase_date,amount_cents) VALUES(1,1,'Teste',?,1234)", today()); err != nil {
+		t.Fatal(err)
+	}
+
+	update := func(current, remaining any, status int) {
+		t.Helper()
+		w := f.request("PUT", "/api/v1/invoice-lines/1/installment", map[string]any{"current": current, "remaining": remaining}, "")
+		if w.Code != status {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	read := func() statementLine {
+		t.Helper()
+		w := f.request("GET", "/api/v1/cards/1/invoice?month="+month, nil, "")
+		var invoice statement
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &invoice) != nil || len(invoice.Lines) != 1 ||
+			invoice.Total != 1234 || invoice.Due != 1234 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return invoice.Lines[0]
+	}
+
+	update(2, -1, 400)
+	update(3, 7, 200)
+	if line := read(); line.InstallmentNo == nil || *line.InstallmentNo != 3 || line.InstallmentTotal == nil || *line.InstallmentTotal != 10 {
+		t.Fatalf("wrong installment: %+v", line)
+	}
+	f.login("marina@test.local", "other-test-password")
+	update(nil, nil, 404)
+	f.login("alex@test.local", "strong-test-password")
+	update(nil, nil, 200)
+	if line := read(); line.InstallmentNo != nil || line.InstallmentTotal != nil {
+		t.Fatalf("installment was not removed: %+v", line)
+	}
+}
