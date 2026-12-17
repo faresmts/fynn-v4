@@ -102,8 +102,10 @@
         </select></label>
       {/if}
       <label>{editing.kind === 'manual' ? 'Saldo (R$)' : 'Valor do aporte (R$)'}<input bind:value={amount} inputmode="decimal" required /></label>
-      <button class="primary" disabled={busy}>Salvar</button>
-      <button type="button" class="secondary" onclick={() => { editing = null; error = ''; }} disabled={busy}>Cancelar</button>
+      <div class="savings-actions">
+        <button class="primary" disabled={busy}>Salvar</button>
+        <button type="button" class="secondary" onclick={() => { editing = null; error = ''; }} disabled={busy}>Cancelar</button>
+      </div>
     </form>
   </section>
 {/if}
@@ -132,8 +134,24 @@
 
 <style>
   .savings-panel { margin-top: 1rem; }
-  .savings-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 12px; }
-  .savings-form label { flex: 1 1 13rem; }
+  .savings-form {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 16px;
+    margin-top: 12px;
+  }
+  .savings-form > label { min-width: 0; }
+  .savings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  @media (max-width: 900px) {
+    .savings-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .savings-form > :last-child { grid-column: 1 / -1; justify-self: start; }
+  }
+  @media (max-width: 480px) {
+    .savings-form { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .savings-form > :last-child { justify-self: stretch; }
+  }
   .large-value { display: block; }
   .savings-history div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
   .savings-history dd { margin: 0; }
