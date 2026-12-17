@@ -69,3 +69,27 @@ VALUES(1,1,1,5,'Internet',6000,21,'2026-12',1)`)
 		}
 	}
 }
+
+func TestSpendingProjectionReportsReceivedIncomeWithoutAddingItToBalanceAgain(t *testing.T) {
+	f := setup(t)
+	received := "2026-12-05"
+	if _, err := f.db.Exec(`INSERT INTO transactions(household_id,owner_id,type,description,amount_cents,expected_cents,account_id,date,competence,due_date,status,paid_date,visibility)
+VALUES(1,1,'income','Recebido',30000,30000,1,'2026-11-30','2026-11','2026-11-30','paid',?,'private'),
+(1,1,'income','A receber',5000,5000,1,'2026-12-20','2026-12','2026-12-20','pending',NULL,'private')`, received); err != nil {
+		t.Fatal(err)
+	}
+	asOf, _ := time.Parse(planningDate, "2026-12-16")
+	tx, err := f.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	forecast, err := projectSpending(tx, User{ID: 1, HouseholdID: 1}, asOf, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forecast.MonthToDate.Date != "2026-12" || forecast.MonthToDate.Income != 30000 ||
+		forecast.Opening != 130000 || forecast.Months[0].Income != 5000 || forecast.Months[0].Balance != 135000 {
+		t.Fatalf("unexpected current month: received=%+v opening=%d projected=%+v", forecast.MonthToDate, forecast.Opening, forecast.Months[0])
+	}
+}

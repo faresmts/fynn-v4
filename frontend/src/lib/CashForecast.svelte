@@ -20,6 +20,16 @@
   let simulation = $state<{amount: number; periods: number} | null>(null);
   let simulationError = $state('');
   const periods = $derived(forecast?.months ?? []);
+  const chartPeriods = $derived.by(() => {
+    const received = forecast?.month_to_date;
+    return periods.map(period => ({
+      label: monthLabel(period.date),
+      income: period.income_cents + (received?.date === period.date ? received.income_cents : 0),
+      expense: period.expense_cents,
+      balance: period.balance_cents,
+      projected: true,
+    }));
+  });
   const expenses = $derived(forecast?.events?.filter(event =>
     event.kind === 'expense' && event.cash_date?.slice(0, 7) === selectedMonth
   ) ?? []);
@@ -71,7 +81,7 @@
       <div><dt>Saídas previstas para este mês</dt><dd>{money(periods[0]?.expense_cents ?? 0)}</dd></div>
       <div><dt>Saldo projetado em {horizon} meses</dt><dd>{money(periods.at(-1)?.balance_cents ?? forecast.opening_cents)}</dd></div>
     </dl>
-    <MonthlyChart periods={periods.map(period => ({label: monthLabel(period.date), income:period.income_cents, expense:period.expense_cents, balance:period.balance_cents, projected: true}))} {money} />
+    <MonthlyChart periods={chartPeriods} {money} />
     {#if forecast.shared_income_missing}<p class="form-hint">Confirme as rendas de referência para incluir recorrências compartilhadas sem rateio definido.</p>{/if}
     {#if forecast.unscheduled_financings?.length}<p class="form-hint">Informe o primeiro vencimento em Financiamentos para projetar {forecast.unscheduled_financings.join(', ')}.</p>{/if}
 
@@ -86,7 +96,7 @@
         <thead><tr><th>Vencimento</th><th>Gasto</th><th>Origem</th><th class="right">Valor previsto</th></tr></thead>
         <tbody>
           {#each expenses as expense}
-            <tr><td>{expense.due_date.split('-').reverse().join('/')}{#if expense.cash_date && expense.cash_date > expense.due_date}<small>Vencido</small>{/if}</td><td>{expense.description}</td>
+            <tr><td>{expense.due_date.split('-').reverse().join('/')}</td><td>{expense.description}</td>
               <td>{sourceLabels[expense.source] ?? expense.source}</td><td class="right">{money(expense.amount_cents)}</td></tr>
           {:else}<tr><td colspan="4">Nenhum gasto previsto neste mês.</td></tr>{/each}
         </tbody>

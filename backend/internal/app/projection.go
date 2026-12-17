@@ -82,6 +82,10 @@ func projectSpending(tx *sql.Tx, u User, asOf time.Time, months int) (cashForeca
 	if result.Events == nil {
 		result.Events = []plannedEvent{}
 	}
+	result.MonthToDate, err = realizedCashMonth(tx, u, start, asOf, opening)
+	if err != nil {
+		return cashForecast{}, err
+	}
 	result.SharedIncomeMissing = missing
 	result.Unscheduled = unscheduled
 	result.GoalPlans, err = goalsInForecast(tx, u, result, asOf)
