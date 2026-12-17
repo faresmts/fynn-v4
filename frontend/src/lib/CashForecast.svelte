@@ -21,14 +21,17 @@
   let simulationError = $state('');
   const periods = $derived(forecast?.months ?? []);
   const chartPeriods = $derived.by(() => {
-    const received = forecast?.month_to_date;
-    return periods.map(period => ({
-      label: monthLabel(period.date),
-      income: period.income_cents + (received?.date === period.date ? received.income_cents : 0),
-      expense: period.expense_cents,
-      balance: period.balance_cents,
-      projected: true,
-    }));
+    const actual = forecast?.month_to_date;
+    return periods.map(period => {
+      const monthToDate = actual?.date === period.date ? actual : undefined;
+      return {
+        label: monthLabel(period.date),
+        income: period.income_cents + (monthToDate?.income_cents ?? 0),
+        expense: period.expense_cents + (monthToDate?.expense_cents ?? 0),
+        balance: period.balance_cents,
+        projected: true,
+      };
+    });
   });
   const expenses = $derived(forecast?.events?.filter(event =>
     event.kind === 'expense' && event.cash_date?.slice(0, 7) === selectedMonth

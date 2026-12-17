@@ -70,12 +70,14 @@ VALUES(1,1,1,5,'Internet',6000,21,'2026-12',1)`)
 	}
 }
 
-func TestSpendingProjectionReportsReceivedIncomeWithoutAddingItToBalanceAgain(t *testing.T) {
+func TestSpendingProjectionReportsRealizedCashWithoutCountingItTwice(t *testing.T) {
 	f := setup(t)
 	received := "2026-12-05"
 	if _, err := f.db.Exec(`INSERT INTO transactions(household_id,owner_id,type,description,amount_cents,expected_cents,account_id,date,competence,due_date,status,paid_date,visibility)
 VALUES(1,1,'income','Recebido',30000,30000,1,'2026-11-30','2026-11','2026-11-30','paid',?,'private'),
-(1,1,'income','A receber',5000,5000,1,'2026-12-20','2026-12','2026-12-20','pending',NULL,'private')`, received); err != nil {
+(1,1,'expense','Pago',12000,12000,1,'2026-11-30','2026-11','2026-11-30','paid',?,'private'),
+(1,1,'expense','A pagar',2000,2000,1,'2026-12-21','2026-12','2026-12-21','pending',NULL,'private'),
+(1,1,'income','A receber',5000,5000,1,'2026-12-20','2026-12','2026-12-20','pending',NULL,'private')`, received, received); err != nil {
 		t.Fatal(err)
 	}
 	asOf, _ := time.Parse(planningDate, "2026-12-16")
@@ -89,7 +91,8 @@ VALUES(1,1,'income','Recebido',30000,30000,1,'2026-11-30','2026-11','2026-11-30'
 		t.Fatal(err)
 	}
 	if forecast.MonthToDate.Date != "2026-12" || forecast.MonthToDate.Income != 30000 ||
-		forecast.Opening != 130000 || forecast.Months[0].Income != 5000 || forecast.Months[0].Balance != 135000 {
+		forecast.MonthToDate.Expense != 12000 || forecast.Opening != 118000 ||
+		forecast.Months[0].Income != 5000 || forecast.Months[0].Expense != 2000 || forecast.Months[0].Balance != 121000 {
 		t.Fatalf("unexpected current month: received=%+v opening=%d projected=%+v", forecast.MonthToDate, forecast.Opening, forecast.Months[0])
 	}
 }
