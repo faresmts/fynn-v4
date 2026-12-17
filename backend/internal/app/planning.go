@@ -28,10 +28,11 @@ type plannedEvent struct {
 }
 
 type projectedPeriod struct {
-	Date    string `json:"date"`
-	Income  int64  `json:"income_cents"`
-	Expense int64  `json:"expense_cents"`
-	Balance int64  `json:"balance_cents"`
+	Date               string `json:"date"`
+	Income             int64  `json:"income_cents"`
+	Expense            int64  `json:"expense_cents"`
+	ExpectedSettlement int64  `json:"expected_settlement_cents,omitempty"`
+	Balance            int64  `json:"balance_cents"`
 }
 
 type cashForecast struct {
@@ -226,6 +227,9 @@ func calculateCash(opening int64, events []plannedEvent, reserves []provision, a
 			day.Expense += event.Amount
 		} else {
 			day.Income += event.Amount
+			if event.Source == "expected_settlement" {
+				day.ExpectedSettlement += event.Amount
+			}
 			if result.NextIncome == "" {
 				result.NextIncome = event.CashDate
 				result.BudgetThrough = event.CashDate
@@ -249,6 +253,7 @@ func calculateCash(opening int64, events []plannedEvent, reserves []provision, a
 		}
 		result.Minimum = min(result.Minimum, balance)
 		month.Income += day.Income
+		month.ExpectedSettlement += day.ExpectedSettlement
 		month.Expense += day.Expense
 		if date.AddDate(0, 0, 1).Month() != date.Month() {
 			month.Date, month.Balance = key[:7], balance
@@ -363,9 +368,15 @@ WHERE (t.owner_id=? OR r.shared=1) AND t.household_id=? AND t.competence BETWEEN
 
 func applyRecurringShares(tx *sql.Tx, u User, month string, events []plannedEvent, cashOutflow bool) ([]plannedEvent, bool, error) {
 	var people []resident
-	if slices.ContainsFunc(events, func(event plannedEvent) bool { return event.Shared && !event.ManualShare.Valid }) {
+	if slices.ContainsFunc(events, func(event plannedEvent) bool {
+		return event.Shared && !event.ManualShare.Valid && (!cashOutflow || event.OwnerID == u.ID)
+	}) {
 		var err error
-		people, err = residents(tx, u, month)
+		if cashOutflow {
+			people, err = latestConfirmedResidents(tx, u, month)
+		} else {
+			people, err = residents(tx, u, month)
+		}
 		if err != nil {
 			return nil, false, err
 		}

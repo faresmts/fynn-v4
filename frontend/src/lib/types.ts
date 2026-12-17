@@ -147,6 +147,7 @@ export type SharingSummary = {
 };
 
 export type ProjectedPeriod = {
+  expected_settlement_cents?: number;
   date: string;
   income_cents: number;
   expense_cents: number;
@@ -169,7 +170,7 @@ export type CashForecast = {
   days: ProjectedPeriod[];
   months: ProjectedPeriod[];
   events: {
-    source: 'transaction' | 'recurring' | 'invoice' | 'financing' | 'provision' | 'estimate' | 'invoice_estimate' | 'card_installment' | 'card_subscription';
+    source: 'transaction' | 'recurring' | 'invoice' | 'financing' | 'provision' | 'estimate' | 'invoice_estimate' | 'card_installment' | 'card_subscription' | 'expected_settlement';
     source_id: number;
     kind: 'income' | 'expense';
     description: string;

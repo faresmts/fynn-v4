@@ -43,6 +43,8 @@ func testForecastCardSeries(t *testing.T, marked bool) {
 		exec("UPDATE card_installments SET installment_no=NULL,installment_total=NULL,subscription=NULL WHERE id=2")
 	}
 	exec("UPDATE income_snapshots SET income_cents=5000")
+	exec(`INSERT INTO settlements(household_id,sender_id,receiver_id,amount_cents,month,settled_on,created_by)
+VALUES(1,2,1,1000,'2026-12','2026-12-04',2)`)
 	exec(`INSERT INTO recurring_rules(household_id,owner_id,account_id,category_id,description,amount_cents,day,starts_on,shared)
 VALUES(1,1,1,5,'Internet',6000,21,'2026-12',1)`)
 	asOf, _ := time.Parse(planningDate, "2026-12-16")
@@ -54,19 +56,32 @@ VALUES(1,1,1,5,'Internet',6000,21,'2026-12',1)`)
 	for _, expected := range []struct {
 		user     int64
 		expenses []int64
+		repasses []int64
 	}{
-		{1, []int64{15000, 18000, 18000, 8000}},
-		{2, []int64{0, 0, 0, 0}},
+		{1, []int64{15000, 18000, 18000, 8000}, []int64{2000, 6000, 6000, 3000}},
+		{2, []int64{0, 0, 0, 0}, []int64{0, 0, 0, 0}},
 	} {
 		result, err := projectSpending(tx, User{ID: expected.user, HouseholdID: 1}, asOf, 3)
 		if err != nil || len(result.Months) != 4 {
 			t.Fatalf("user %d forecast: %+v (%v)", expected.user, result.Months, err)
 		}
 		for i, want := range expected.expenses {
-			if result.Months[i].Expense != want {
-				t.Fatalf("user %d month %s: got %d, want %d", expected.user, result.Months[i].Date, result.Months[i].Expense, want)
+			month := result.Months[i]
+			if month.Expense != want || month.ExpectedSettlement != expected.repasses[i] || month.Income != month.ExpectedSettlement {
+				t.Fatalf("user %d month %+v: want expenses %d and expected settlement %d", expected.user, month, want, expected.repasses[i])
 			}
 		}
+	}
+	if _, err := tx.Exec("UPDATE card_invoices SET status='paid' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := projectSpending(tx, User{ID: 1, HouseholdID: 1}, asOf, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	month := result.Months[0]
+	if month.Expense != 0 || month.ExpectedSettlement != 2000 || month.Balance != result.Opening+2000 {
+		t.Fatalf("paid invoice should contribute only the outstanding settlement: %+v", month)
 	}
 }
 

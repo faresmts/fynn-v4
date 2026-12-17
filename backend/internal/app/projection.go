@@ -77,11 +77,17 @@ func projectSpending(tx *sql.Tx, u User, asOf time.Time, months int) (cashForeca
 	financing = slices.DeleteFunc(financing, func(event plannedEvent) bool {
 		return event.Due < start.AddDate(0, 1, 0).Format(planningDate)
 	})
-	cardEvents, err := forecastCardItems(tx, u, asOf, start, end)
+	paidCardShares := make(map[string]int64)
+	cardEvents, err := forecastCardItems(tx, u, asOf, start, end, paidCardShares)
 	if err != nil {
 		return cashForecast{}, err
 	}
-	result := calculateCash(opening, append(append(events, financing...), cardEvents...), nil, asOf, asOf, end)
+	events = append(append(events, financing...), cardEvents...)
+	repasses, err := expectedSettlements(tx, u, start, end, events, paidCardShares)
+	if err != nil {
+		return cashForecast{}, err
+	}
+	result := calculateCash(opening, append(events, repasses...), nil, asOf, asOf, end)
 	if result.Events == nil {
 		result.Events = []plannedEvent{}
 	}
@@ -137,7 +143,7 @@ func (item projectedCardItem) merchantKey() string {
 	return strings.ToLower(strings.TrimSpace(installmentSuffix.ReplaceAllString(item.merchant, "")))
 }
 
-func forecastCardItems(tx *sql.Tx, u User, asOf, start, end time.Time) ([]plannedEvent, error) {
+func forecastCardItems(tx *sql.Tx, u User, asOf, start, end time.Time, paidCardShares map[string]int64) ([]plannedEvent, error) {
 	rows, err := tx.Query(`
 SELECT l.id,c.id,c.owner_id,l.amount_cents,i.reference_month,i.due_date,i.status,l.description,l.purchase_date,
  coalesce(l.series_key,''),coalesce(l.installment_no,0),coalesce(l.installment_total,0),c.due_day,
@@ -334,8 +340,18 @@ ORDER BY i.reference_month,l.id`, u.ID, u.HouseholdID, u.ID, end.Format("2006-01
 		return nil
 	}
 	for _, item := range items {
-		if item.status == "open" && !item.cancelled && !item.paid && item.month >= current && item.due >= start.Format(planningDate) && item.due <= end.Format(planningDate) {
-			if err := add(item, seriesFor(item), "invoice"); err != nil {
+		if item.owner != u.ID || item.cancelled || item.status == "cancelled" || item.month < current {
+			continue
+		}
+		series := seriesFor(item)
+		if item.status == "paid" || item.paid {
+			share, err := amountFor(item, series)
+			if err != nil {
+				return nil, err
+			}
+			paidCardShares[item.month] += max(0, item.amount-share)
+		} else if item.status == "open" && item.due >= start.Format(planningDate) && item.due <= end.Format(planningDate) {
+			if err := add(item, series, "invoice"); err != nil {
 				return nil, err
 			}
 		}
