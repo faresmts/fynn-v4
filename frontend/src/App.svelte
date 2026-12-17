@@ -1594,7 +1594,6 @@
                   !spendingProjection || period.month <= spendingProjection.as_of.slice(0, 7)
                 ).map(period => ({
                   label: monthLabel(period.month), income: period.income_cents, expense: period.expense_cents,
-                  repass: period.month === spendingProjection?.months[0]?.date ? spendingProjection.months[0].expected_settlement_cents : undefined,
                 })),
                 ...(spendingProjection?.months ?? []).slice(1).map(period => ({
                   label: monthLabel(period.date), income: period.income_cents - (period.expected_settlement_cents ?? 0),

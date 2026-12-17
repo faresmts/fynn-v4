@@ -83,7 +83,7 @@ func projectSpending(tx *sql.Tx, u User, asOf time.Time, months int) (cashForeca
 		return cashForecast{}, err
 	}
 	events = append(append(events, financing...), cardEvents...)
-	repasses, err := expectedSettlements(tx, u, start, end, events, paidCardShares)
+	repasses, err := expectedSettlements(tx, u, start.AddDate(0, 1, 0), end, events, paidCardShares)
 	if err != nil {
 		return cashForecast{}, err
 	}
@@ -345,6 +345,9 @@ ORDER BY i.reference_month,l.id`, u.ID, u.HouseholdID, u.ID, end.Format("2006-01
 		}
 		series := seriesFor(item)
 		if item.status == "paid" || item.paid {
+			if item.month == current {
+				continue
+			}
 			share, err := amountFor(item, series)
 			if err != nil {
 				return nil, err

@@ -27,7 +27,7 @@
       return {
         label: monthLabel(period.date),
         income: monthToDate?.income_cents ?? period.income_cents - (period.expected_settlement_cents ?? 0),
-        repass: period.expected_settlement_cents,
+        repass: monthToDate ? undefined : period.expected_settlement_cents,
         expense: monthToDate?.expense_cents ?? period.expense_cents,
         balance: monthToDate?.balance_cents ?? period.balance_cents,
         projected: !monthToDate,
@@ -89,7 +89,7 @@
       <p class="form-hint">Acertos recebidos neste mês e já incluídos no saldo atual: {money(forecast.received_settlements_cents)}.</p>
     {/if}
     <MonthlyChart periods={chartPeriods} {money} />
-    {#if periods.some(period => period.expected_settlement_cents)}
+    {#if chartPeriods.some(period => period.repass)}
       <p class="form-hint">Os repasses previstos entram no saldo projetado no último dia do mês. A previsão desconta os acertos já registrados para a competência.</p>
     {/if}
     {#if forecast.shared_income_missing}<p class="form-hint">Confirme as rendas de referência para estimar o repasse de contas compartilhadas sem rateio definido.</p>{/if}

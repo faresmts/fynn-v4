@@ -23,10 +23,10 @@
         onpointerenter={() => selected = period.label} onfocus={() => selected = period.label} onclick={() => selected = period.label}>
         <span class="columns-bars" aria-hidden="true">
           <span class="income-stack">
-            {#if period.income > 0}<span class="bar income" style:height={`${period.income / maximum * 100}%`}></span>{/if}
-            {#if period.repass}<span class="bar repass" style:height={`${period.repass / maximum * 100}%`}></span>{/if}
+            {#if period.income > 0}<span class="chart-bar income" style:height={`${period.income / maximum * 100}%`}></span>{/if}
+            {#if period.repass}<span class="chart-bar repass" style:height={`${period.repass / maximum * 100}%`}></span>{/if}
           </span>
-          <span class="bar expense" class:empty={period.expense === 0} style:height={`${period.expense / maximum * 100}%`}></span>
+          <span class="chart-bar expense" class:empty={period.expense === 0} style:height={`${period.expense / maximum * 100}%`}></span>
         </span>
         <span class="month">{period.label}</span>
       </button>
@@ -43,14 +43,14 @@
   .columns button { display: grid; grid-template-rows: 140px auto; gap: 4px; flex: 1 0 39px; border-radius: 6px; padding: 4px; min-width: 0; }
   .columns button.active { background: var(--accent-soft); }
   .columns-bars { display: flex; align-items: end; justify-content: center; gap: 4px; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--line) calc(25% - 1px) 25%); }
-  .columns-bars > span { width: min(32%, 20px); }
-  .columns-bars .bar { display: block; border-radius: 3px 3px 0 0; }
+  .columns-bars > span { width: min(32%, 16px); }
+  .chart-bar { display: block; border-radius: 3px 3px 0 0; }
   .income-stack { display: flex; flex-direction: column-reverse; height: 100%; }
   .repass { background: #e88724; color: #a84c09; }
   .repass-value { color: #a84c09; font-weight: 650; }
   .income { background: var(--positive); color: var(--positive); }
   .expense { background: var(--danger); color: var(--danger); }
-  .projected .columns-bars .bar:not(.empty):not(.repass) { border: 1px dashed currentColor; background: color-mix(in srgb, currentColor 26%, transparent); }
+  .projected .chart-bar:not(.empty):not(.repass) { border: 1px dashed currentColor; background: color-mix(in srgb, currentColor 26%, transparent); }
   .columns-bars .empty { visibility: hidden; }
   .month { font-size: .72rem; }
   .legend { color: var(--muted); align-items: center; }
