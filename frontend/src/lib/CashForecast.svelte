@@ -26,10 +26,10 @@
       const monthToDate = actual?.date === period.date ? actual : undefined;
       return {
         label: monthLabel(period.date),
-        income: period.income_cents + (monthToDate?.income_cents ?? 0),
-        expense: period.expense_cents + (monthToDate?.expense_cents ?? 0),
-        balance: period.balance_cents,
-        projected: true,
+        income: monthToDate?.income_cents ?? period.income_cents,
+        expense: monthToDate?.expense_cents ?? period.expense_cents,
+        balance: monthToDate?.balance_cents ?? period.balance_cents,
+        projected: !monthToDate,
       };
     });
   });

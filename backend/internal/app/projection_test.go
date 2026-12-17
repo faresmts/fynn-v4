@@ -55,8 +55,8 @@ VALUES(1,1,1,5,'Internet',6000,21,'2026-12',1)`)
 		user     int64
 		expenses []int64
 	}{
-		{1, []int64{15000, 12000, 12000, 5000}},
-		{2, []int64{6000, 6000, 6000, 3000}},
+		{1, []int64{12000, 12000, 12000, 5000}},
+		{2, []int64{3000, 6000, 6000, 3000}},
 	} {
 		result, err := projectSpending(tx, User{ID: expected.user, HouseholdID: 1}, asOf, 3)
 		if err != nil || len(result.Months) != 4 {
@@ -76,6 +76,7 @@ func TestSpendingProjectionReportsRealizedCashWithoutCountingItTwice(t *testing.
 	if _, err := f.db.Exec(`INSERT INTO transactions(household_id,owner_id,type,description,amount_cents,expected_cents,account_id,date,competence,due_date,status,paid_date,visibility)
 VALUES(1,1,'income','Recebido',30000,30000,1,'2026-11-30','2026-11','2026-11-30','paid',?,'private'),
 (1,1,'expense','Pago',12000,12000,1,'2026-11-30','2026-11','2026-11-30','paid',?,'private'),
+(1,1,'expense','Pendente anterior',9000,9000,1,'2026-11-21','2026-11','2026-11-21','pending',NULL,'private'),
 (1,1,'expense','A pagar',2000,2000,1,'2026-12-21','2026-12','2026-12-21','pending',NULL,'private'),
 (1,1,'income','A receber',5000,5000,1,'2026-12-20','2026-12','2026-12-20','pending',NULL,'private')`, received, received); err != nil {
 		t.Fatal(err)

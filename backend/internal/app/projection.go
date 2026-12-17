@@ -58,11 +58,11 @@ func projectSpending(tx *sql.Tx, u User, asOf time.Time, months int) (cashForeca
 	// Item-level projections replace the aggregate full value of invoices.
 	ordinary := events[:0]
 	for _, event := range events {
-		if event.Source != "invoice" {
+		if event.Source != "invoice" && (event.Kind != "expense" || (event.Competence >= base[:7] && event.Due >= start.Format(planningDate))) {
 			ordinary = append(ordinary, event)
 		}
 	}
-	recurrences, err := projectRecurring(tx, u, start, end)
+	recurrences, err := projectRecurring(tx, u, start.AddDate(0, 1, 0), end)
 	if err != nil {
 		return cashForecast{}, err
 	}
@@ -74,6 +74,9 @@ func projectSpending(tx *sql.Tx, u User, asOf time.Time, months int) (cashForeca
 	if err != nil {
 		return cashForecast{}, err
 	}
+	financing = slices.DeleteFunc(financing, func(event plannedEvent) bool {
+		return event.Due < start.AddDate(0, 1, 0).Format(planningDate)
+	})
 	cardEvents, err := forecastCardItems(tx, u, asOf, start, end)
 	if err != nil {
 		return cashForecast{}, err
@@ -321,7 +324,7 @@ ORDER BY i.reference_month,l.id`, u.ID, u.HouseholdID, u.ID, end.Format("2006-01
 		return nil
 	}
 	for _, item := range items {
-		if item.status == "open" && !item.cancelled && !item.paid && item.due <= end.Format(planningDate) {
+		if item.status == "open" && !item.cancelled && !item.paid && item.month >= current && item.due >= start.Format(planningDate) && item.due <= end.Format(planningDate) {
 			if err := add(item, seriesFor(item), "invoice"); err != nil {
 				return nil, err
 			}
