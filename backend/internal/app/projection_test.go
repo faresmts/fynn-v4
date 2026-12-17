@@ -55,8 +55,8 @@ VALUES(1,1,1,5,'Internet',6000,21,'2026-12',1)`)
 		user     int64
 		expenses []int64
 	}{
-		{1, []int64{12000, 12000, 12000, 5000}},
-		{2, []int64{3000, 6000, 6000, 3000}},
+		{1, []int64{15000, 18000, 18000, 8000}},
+		{2, []int64{0, 0, 0, 0}},
 	} {
 		result, err := projectSpending(tx, User{ID: expected.user, HouseholdID: 1}, asOf, 3)
 		if err != nil || len(result.Months) != 4 {

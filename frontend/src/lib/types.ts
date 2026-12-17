@@ -98,6 +98,8 @@ export type Rule = {
   shared: boolean;
 };
 export type Settlement = {
+  receipt_linked: boolean;
+  existing_receipt: boolean;
   id: number;
   sender_id: number;
   sender: string;
@@ -154,6 +156,7 @@ export type ProjectedPeriod = {
 export type CashForecast = {
   as_of: string;
   opening_cents: number;
+  received_settlements_cents: number;
   minimum_cents: number;
   first_negative_date?: string;
   next_income_date?: string;
@@ -174,6 +177,7 @@ export type CashForecast = {
     cash_date?: string;
     amount_cents: number;
     full_amount_cents?: number;
+    personal_share_cents?: number;
   }[];
   shared_income_missing: boolean;
   card_averages: { card_id: number; name: string; monthly_cents: number; sample_months: number }[];

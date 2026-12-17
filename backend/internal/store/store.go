@@ -27,7 +27,7 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if version > 16 {
+	if version > 17 {
 		db.Close()
 		return nil, fmt.Errorf("unsupported schema version %d", version)
 	}
@@ -497,6 +497,25 @@ PRAGMA user_version=15;`)
 ALTER TABLE settlements ADD COLUMN receipt_transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX settlements_receipt ON settlements(receipt_transaction_id);
 PRAGMA user_version=16;`)
+		if e != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version <= 16 {
+		tx, e := db.Begin()
+		if e != nil {
+			db.Close()
+			return nil, e
+		}
+		_, e = tx.Exec(`
+ALTER TABLE settlements ADD COLUMN existing_receipt INTEGER NOT NULL DEFAULT 0 CHECK(existing_receipt IN (0,1));
+PRAGMA user_version=17;`)
 		if e != nil {
 			tx.Rollback()
 			db.Close()

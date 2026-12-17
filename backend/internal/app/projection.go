@@ -51,7 +51,7 @@ func projectSpending(tx *sql.Tx, u User, asOf time.Time, months int) (cashForeca
 			opening += account.Balance
 		}
 	}
-	events, err := loadCommitments(tx, u, end.Format(planningDate))
+	events, err := loadCommitments(tx, u, end.Format(planningDate), true)
 	if err != nil {
 		return cashForecast{}, err
 	}
@@ -66,7 +66,7 @@ func projectSpending(tx *sql.Tx, u User, asOf time.Time, months int) (cashForeca
 	if err != nil {
 		return cashForecast{}, err
 	}
-	events, missing, err := applyRecurringShares(tx, u, base[:7], append(ordinary, recurrences...))
+	events, missing, err := applyRecurringShares(tx, u, base[:7], append(ordinary, recurrences...), true)
 	if err != nil {
 		return cashForecast{}, err
 	}
@@ -86,6 +86,13 @@ func projectSpending(tx *sql.Tx, u User, asOf time.Time, months int) (cashForeca
 		result.Events = []plannedEvent{}
 	}
 	result.MonthToDate, err = realizedCashMonth(tx, u, start, asOf, opening)
+	if err != nil {
+		return cashForecast{}, err
+	}
+	err = tx.QueryRow(`SELECT coalesce(sum(t.amount_cents),0)
+ FROM settlements s JOIN transactions t ON t.id=s.receipt_transaction_id
+ WHERE s.receiver_id=? AND s.household_id=? AND t.status='paid' AND t.paid_date BETWEEN ? AND ?`,
+		u.ID, u.HouseholdID, start.Format(planningDate), base).Scan(&result.ReceivedSettlements)
 	if err != nil {
 		return cashForecast{}, err
 	}
@@ -315,12 +322,15 @@ ORDER BY i.reference_month,l.id`, u.ID, u.HouseholdID, u.ID, end.Format("2006-01
 	}
 	events := []plannedEvent{}
 	add := func(item projectedCardItem, series cardSeries, source string) error {
+		if item.owner != u.ID {
+			return nil
+		}
 		amount, err := amountFor(item, series)
-		if err != nil || amount == 0 {
+		if err != nil {
 			return err
 		}
 		events = append(events, plannedEvent{Source: source, ID: item.id, Kind: "expense", Description: item.merchant,
-			Due: item.due, Amount: amount, Competence: item.month})
+			Due: item.due, Amount: item.amount, Competence: item.month, PersonalShare: &amount})
 		return nil
 	}
 	for _, item := range items {

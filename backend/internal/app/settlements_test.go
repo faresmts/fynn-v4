@@ -50,3 +50,49 @@ func TestSettlementPostsPrivateReceiptAndReversesIt(t *testing.T) {
 	}
 	checkTransactions(0)
 }
+
+func TestSettlementLinksExistingReceiptWithoutChangingCash(t *testing.T) {
+	f := setup(t)
+	entry := expense()
+	entry.Type = "income"
+	entry.Amount = 150000
+	category := int64(1)
+	entry.CategoryID = &category
+	receipt := f.create(entry, "existing-settlement-receipt")
+	if _, err := f.db.Exec("INSERT INTO settlements(id,household_id,sender_id,receiver_id,amount_cents,month,settled_on,created_by) VALUES(1,1,2,1,150000,?,?,2)", entry.Competence, entry.Date); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/settlements/1/receipt"
+	body := map[string]int64{"receipt_transaction_id": receipt}
+	f.login("marina@test.local", "other-test-password")
+	if w := f.request("PUT", path, body, ""); w.Code != 404 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	f.login("alex@test.local", "strong-test-password")
+	if w := f.request("PUT", path, body, ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := f.request("PUT", path, body, ""); w.Code != 404 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	checkBalance := func() {
+		t.Helper()
+		accounts, err := accountsAt(f.db, User{ID: 1, HouseholdID: 1}, today())
+		if err != nil || len(accounts) == 0 || accounts[0].Balance != 250000 {
+			t.Fatalf("unexpected cash after linking: %+v (%v)", accounts, err)
+		}
+	}
+	checkBalance()
+	if w := f.request("DELETE", "/api/v1/settlements/1", nil, ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	checkBalance()
+	newSettlement := map[string]any{
+		"sender_id": 2, "receiver_id": 1, "receipt_transaction_id": receipt,
+		"amount_cents": 150000, "month": entry.Competence,
+	}
+	if w := f.request("POST", "/api/v1/settlements", newSettlement, ""); w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	checkBalance()
+}

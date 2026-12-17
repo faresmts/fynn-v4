@@ -84,6 +84,9 @@
       <div><dt>Saídas previstas para este mês</dt><dd>{money(periods[0]?.expense_cents ?? 0)}</dd></div>
       <div><dt>Saldo projetado em {horizon} meses</dt><dd>{money(periods.at(-1)?.balance_cents ?? forecast.opening_cents)}</dd></div>
     </dl>
+    {#if forecast.received_settlements_cents}
+      <p class="form-hint">Acertos recebidos neste mês e já incluídos no saldo atual: {money(forecast.received_settlements_cents)}.</p>
+    {/if}
     <MonthlyChart periods={chartPeriods} {money} />
     {#if forecast.shared_income_missing}<p class="form-hint">Confirme as rendas de referência para incluir recorrências compartilhadas sem rateio definido.</p>{/if}
     {#if forecast.unscheduled_financings?.length}<p class="form-hint">Informe o primeiro vencimento em Financiamentos para projetar {forecast.unscheduled_financings.join(', ')}.</p>{/if}
@@ -96,11 +99,14 @@
     </div>
     <div class="projection-table">
       <table>
-        <thead><tr><th>Vencimento</th><th>Gasto</th><th>Origem</th><th class="right">Valor previsto</th></tr></thead>
+        <thead><tr><th>Vencimento</th><th>Gasto</th><th>Origem</th><th class="right">Saída da conta</th></tr></thead>
         <tbody>
           {#each expenses as expense}
             <tr><td>{expense.due_date.split('-').reverse().join('/')}</td><td>{expense.description}</td>
-              <td>{sourceLabels[expense.source] ?? expense.source}</td><td class="right">{money(expense.amount_cents)}</td></tr>
+              <td>{sourceLabels[expense.source] ?? expense.source}</td><td class="right">{money(expense.amount_cents)}
+              {#if expense.personal_share_cents !== undefined && expense.personal_share_cents !== expense.amount_cents}
+                <small>Sua parte: {money(expense.personal_share_cents)}</small>
+              {/if}</td></tr>
           {:else}<tr><td colspan="4">Nenhum gasto previsto neste mês.</td></tr>{/each}
         </tbody>
       </table>

@@ -69,6 +69,8 @@ func (a *App) Handler(frontend string) http.Handler {
 	m.HandleFunc("GET /api/v1/settlements", a.authenticated(a.settlements))
 	m.HandleFunc("GET /api/v1/settlements/receivers/{id}/accounts", a.authenticated(a.settlementAccounts))
 	m.HandleFunc("POST /api/v1/settlements", a.authenticated(a.createSettlement))
+	m.HandleFunc("GET /api/v1/settlements/receipt-options", a.authenticated(a.settlementReceiptOptions))
+	m.HandleFunc("PUT /api/v1/settlements/{id}/receipt", a.authenticated(a.linkSettlementReceipt))
 	m.HandleFunc("DELETE /api/v1/settlements/{id}", a.authenticated(a.deleteSettlement))
 	m.HandleFunc("GET /api/v1/goals", a.authenticated(a.goals))
 	m.HandleFunc("GET /api/v1/financings", a.authenticated(a.financings))
