@@ -4,6 +4,7 @@
   import type { Account, Category } from './types';
   type StatementLine = {
     id: number; shared: boolean; date: string; description: string; amount_cents: number;
+    category_id: number | null;
     installment_no: number | null; installment_total: number | null;
   };
   type Statement = {
@@ -22,6 +23,36 @@
   let currentInstallment = $state<number | undefined>();
   let totalInstallments = $state<number | undefined>();
   let paying = $state(false);
+
+  let search = $state('');
+  let categoryFilter = $state('all');
+  let categoryOrder = $state('date');
+  const categoryNames = $derived(new Map(categories.map(({id, name}) => [id, name])));
+  const collator = new Intl.Collator('pt-BR', { sensitivity: 'base' });
+
+  function categoryName(id: number | null) {
+    return id === null ? 'Sem categoria' : categoryNames.get(id) ?? 'Sem categoria';
+  }
+
+  function normalizeSearch(value: string) {
+    return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
+  }
+
+  const visibleLines = $derived.by(() => {
+    const query = normalizeSearch(search.trim());
+    const filtered = (statement?.lines ?? []).filter((line) => {
+      const category = categoryName(line.category_id);
+      return (categoryFilter === 'all' || (categoryFilter === 'none'
+        ? line.category_id === null
+        : String(line.category_id) === categoryFilter))
+        && (normalizeSearch(line.description).includes(query) || normalizeSearch(category).includes(query));
+    });
+    if (categoryOrder === 'date') return filtered;
+    const direction = categoryOrder === 'category-asc' ? 1 : -1;
+    return filtered.sort((a, b) =>
+      direction * collator.compare(categoryName(a.category_id), categoryName(b.category_id)),
+    );
+  });
 
   function editInstallment(line: StatementLine) {
     const current = line.installment_no ?? 1;
@@ -103,10 +134,25 @@
       {#if statement.due_date}<p>Vencimento em {statement.due_date.split('-').reverse().join('/')}</p>{/if}
     </div><strong>{money(statement.total_cents)}</strong></div>
     {#if statement.lines.length}
+      <div class="statement-filters">
+        <label>Buscar gastos<input type="search" bind:value={search} placeholder="Estabelecimento ou categoria" /></label>
+        <label>Categoria<select bind:value={categoryFilter}>
+          <option value="all">Todas as categorias</option>
+          <option value="none">Sem categoria</option>
+          {#each categories.filter((category) => category.type === 'expense') as category (category.id)}
+            <option value={String(category.id)}>{category.name}</option>
+          {/each}
+        </select></label>
+        <label>Ordenar por<select bind:value={categoryOrder}>
+          <option value="date">Data da compra</option>
+          <option value="category-asc">Categoria · A–Z</option>
+          <option value="category-desc">Categoria · Z–A</option>
+        </select></label>
+      </div>
       <div class="statement-table"><table>
-        <thead><tr><th>Data da compra</th><th>Estabelecimento</th><th>Valor</th><th>Parcela</th><th>Nossa casa</th></tr></thead>
-        <tbody>{#each statement.lines as line (line.id)}<tr><td>{line.date.split('-').reverse().join('/')}</td>
-          <td>{line.description}</td><td>{money(line.amount_cents)}</td>
+        <thead><tr><th>Data da compra</th><th>Estabelecimento</th><th aria-sort={categoryOrder === 'date' ? undefined : categoryOrder === 'category-asc' ? 'ascending' : 'descending'}>Categoria</th><th>Valor</th><th>Parcela</th><th>Nossa casa</th></tr></thead>
+        <tbody>{#each visibleLines as line (line.id)}<tr><td>{line.date.split('-').reverse().join('/')}</td>
+          <td>{line.description}</td><td>{categoryName(line.category_id)}</td><td>{money(line.amount_cents)}</td>
           <td>
             {#if line.installment_no && line.installment_total && line.installment_total > 1}
               <strong>{line.installment_no} de {line.installment_total}</strong>
@@ -121,7 +167,10 @@
                 {sharingLine === line.id ? 'Compartilhando…' : 'Compartilhar'}
               </button>
             {/if}
-          </td></tr>{/each}</tbody>
+          </td></tr>
+        {:else}
+          <tr><td colspan="6">Nenhum gasto corresponde à busca e ao filtro.</td></tr>
+        {/each}</tbody>
       </table></div>
       {#if editingLine}
         <form class="installment-form" onsubmit={(event) => { event.preventDefault(); void saveInstallment(); }}>
@@ -153,6 +202,12 @@
   <InvoiceCSV {card} {month} {csrf} {money} {categories} onImported={refresh} />
 {/if}
 <style>
+  .statement-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 12px;
+    margin-bottom: 1rem;
+  }
   .statement-table { max-height: 28rem; overflow: auto; }
   form { margin-top: 1rem; }
   .installment-form {

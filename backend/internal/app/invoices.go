@@ -44,6 +44,7 @@ func (a *App) cardMonthTotals(u User, month string) ([]cardMonthTotal, error) {
 
 type statementLine struct {
 	csvExpense
+	CategoryID       *int64 `json:"category_id"`
 	ID               int64  `json:"id"`
 	Shared           bool   `json:"shared"`
 	InstallmentNo    *int64 `json:"installment_no"`
@@ -87,7 +88,7 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 		return s, name, err
 	}
 	s.Status = status.String
-	rows, err := tx.Query(`SELECT l.id,EXISTS(SELECT 1 FROM shared_invoice_lines s WHERE s.line_id=l.id),l.purchase_date,l.description,l.amount_cents,coalesce(t.status,'pending'),l.installment_no,l.installment_total
+	rows, err := tx.Query(`SELECT l.id,EXISTS(SELECT 1 FROM shared_invoice_lines s WHERE s.line_id=l.id),l.purchase_date,l.description,l.amount_cents,coalesce(t.status,'pending'),l.installment_no,l.installment_total,l.category_id
  FROM card_installments l JOIN card_invoices i ON i.id=l.invoice_id LEFT JOIN transactions t ON t.id=l.transaction_id
  WHERE i.card_id=? AND i.reference_month=? AND coalesce(t.status,'pending')!='cancelled' ORDER BY l.purchase_date,l.id`, card, month)
 	if err != nil {
@@ -97,7 +98,7 @@ func readStatement(tx *sql.Tx, owner User, card int64, month string) (statement,
 	for rows.Next() {
 		var line statementLine
 		var previousStatus string
-		if err := rows.Scan(&line.ID, &line.Shared, &line.Date, &line.Description, &line.Amount, &previousStatus, &line.InstallmentNo, &line.InstallmentTotal); err != nil {
+		if err := rows.Scan(&line.ID, &line.Shared, &line.Date, &line.Description, &line.Amount, &previousStatus, &line.InstallmentNo, &line.InstallmentTotal, &line.CategoryID); err != nil {
 			return s, name, err
 		}
 		s.Lines = append(s.Lines, line)

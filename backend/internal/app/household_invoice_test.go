@@ -137,7 +137,7 @@ func TestSetInvoiceInstallment(t *testing.T) {
 	if _, err := f.db.Exec("INSERT INTO card_invoices(id,card_id,reference_month,due_date,total_cents) VALUES(1,1,?,?,1234)", month, today()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.Exec("INSERT INTO card_installments(id,invoice_id,description,purchase_date,amount_cents) VALUES(1,1,'Teste',?,1234)", today()); err != nil {
+	if _, err := f.db.Exec("INSERT INTO card_installments(id,invoice_id,description,purchase_date,amount_cents,category_id) VALUES(1,1,'Teste',?,1234,5)", today()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -153,7 +153,8 @@ func TestSetInvoiceInstallment(t *testing.T) {
 		w := f.request("GET", "/api/v1/cards/1/invoice?month="+month, nil, "")
 		var invoice statement
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &invoice) != nil || len(invoice.Lines) != 1 ||
-			invoice.Total != 1234 || invoice.Due != 1234 {
+			invoice.Total != 1234 || invoice.Due != 1234 ||
+			invoice.Lines[0].CategoryID == nil || *invoice.Lines[0].CategoryID != 5 {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		return invoice.Lines[0]
