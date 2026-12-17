@@ -20,25 +20,31 @@
   let error = $state(''), busy = $state(false), feedback = $state('');
   let editingLine = $state<StatementLine | null>(null);
   let currentInstallment = $state<number | undefined>();
-  let remainingInstallments = $state<number | undefined>();
+  let totalInstallments = $state<number | undefined>();
   let paying = $state(false);
 
   function editInstallment(line: StatementLine) {
     const current = line.installment_no ?? 1;
     currentInstallment = current;
-    remainingInstallments = Math.max(0, (line.installment_total ?? 2) - current);
+    totalInstallments = Math.max(2, current, line.installment_total ?? 2);
     editingLine = line;
     error = feedback = '';
   }
 
   async function saveInstallment(remove = false) {
     if (busy || !editingLine) return;
+    const current = currentInstallment;
+    const total = totalInstallments;
+    if (!remove && (current === undefined || total === undefined || total < current)) {
+      error = 'O total de parcelas deve ser igual ou maior que a parcela atual.';
+      return;
+    }
     busy = true;
     error = feedback = '';
     try {
       await api(`/invoice-lines/${editingLine.id}/installment`, 'PUT', {
-        current: remove ? null : currentInstallment,
-        remaining: remove ? null : remainingInstallments,
+        current: remove ? null : current,
+        remaining: remove ? null : (total ?? 0) - (current ?? 0),
       });
       editingLine = null;
       await refresh();
@@ -121,7 +127,7 @@
         <form class="installment-form" onsubmit={(event) => { event.preventDefault(); void saveInstallment(); }}>
           <h3>Parcela de {editingLine.description}</h3>
           <label>Parcela atual<input type="number" required min="1" max="60" step="1" bind:value={currentInstallment} disabled={busy} /></label>
-          <label>Parcelas restantes após esta<input type="number" required min="0" max={60 - (currentInstallment ?? 1)} step="1" bind:value={remainingInstallments} disabled={busy} /></label>
+          <label>Total de parcelas<input type="number" required min={Math.max(2, currentInstallment ?? 1)} max="60" step="1" bind:value={totalInstallments} disabled={busy} /></label>
           <div class="installment-actions">
             <button class="primary" disabled={busy}>Salvar parcela</button>
             <button type="button" class="secondary" disabled={busy} onclick={() => { editingLine = null; error = ''; }}>Cancelar</button>
